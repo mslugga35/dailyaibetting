@@ -98,7 +98,7 @@ if [ -z "$SECRET" ]; then alert "CRON_SECRET missing from $APP_ENV: not run"; ex
 if [[ ! "$SECRET" =~ ^[A-Za-z0-9._~+/=-]+$ ]]; then alert "CRON_SECRET has unexpected characters: not run"; exit 1; fi
 
 TMP="$(mktemp)"
-trap 'rm -f -- "$TMP" "$TMP.route"' EXIT
+trap 'rm -f -- "$TMP"' EXIT
 
 # GET $1 with the cron bearer, timeout $2 s. Body -> $TMP, status -> $CODE (000 = no response).
 call() {
@@ -118,6 +118,21 @@ except Exception:
 print(("true" if v else "false") if isinstance(v,bool) else v)' "$TMP" "$1"
 }
 
+# Owner thresholds (HIOP 2026-12-02): 50 / 75 / 90 / 100 % of the cap, once per UTC month each,
+# only the highest one crossed. $1 = percent used, $2 = dollars used. A "?" percent does nothing.
+budget_thresholds() {
+  local t
+  for t in 100 90 75 50; do
+    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$1" "$t" 2>/dev/null; then
+      if [ ! -f "$STATE_DIR/budget-alert-$MONTH_UTC-$t" ]; then
+        touch "$STATE_DIR/budget-alert-$MONTH_UTC-$t"
+        alert "AI (Claude API) spend passed ${t}%: ${1}% of the \$${BUDGET} monthly cap (\$${2} used, UTC month $MONTH_UTC)"
+      fi
+      break
+    fi
+  done
+}
+
 if [ "$PAID" = 1 ]; then
   call /api/cron/openrouter-budget 30
   ALLOWED="$(jget allowed)"
@@ -128,32 +143,29 @@ if [ "$PAID" = 1 ]; then
     alert "budget check refused (HTTP $CODE, ${PCT}% of \$${BUDGET} used): paid job NOT run. $(jget error | head -c 200)"
     exit 1
   fi
-  # Owner thresholds (HIOP 2026-12-02): 50 / 75 / 90 / 100 % of the cap, once per UTC month each.
-  for t in 100 90 75 50; do
-    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$PCT" "$t" 2>/dev/null; then
-      if [ ! -f "$STATE_DIR/budget-alert-$MONTH_UTC-$t" ]; then
-        touch "$STATE_DIR/budget-alert-$MONTH_UTC-$t"
-        alert "AI (Claude API) spend passed ${t}%: ${PCT}% of the \$${BUDGET} monthly cap (\$${USED} used, UTC month $MONTH_UTC)"
-      fi
-      break
-    fi
-  done
+  budget_thresholds "$PCT" "$USED"
 fi
 
 # Per-job AI cost (HIOP 2026-12-02): month spend after the run minus before it. Paid jobs share one
 # lock, so the difference belongs to this run. Appends to $STATE_DIR/ai-cost.csv
-# (utc_time,job,cost_usd,month_total_usd,cap_usd). Keeps the route's CODE and body intact.
+# (utc_time,job,cost_usd,month_total_usd,cap_usd,route_http). The re-read runs in a subshell with its
+# own temp file, so the route's body ($TMP) and CODE are never touched; any failure there only
+# yields "?" values. route_http 000 = the client timed out, so spend may land in the next row.
+# The thresholds are checked again on the post-run total: that is the only place 100% can show,
+# because the app refuses every call once spend reaches the cap.
 record_cost() {
-  local saved_code="$CODE" after cost
-  cp -- "$TMP" "$TMP.route"
-  call /api/cron/openrouter-budget 30
-  after="$(jget usedMonthUsd)"
+  local after cost pct
+  after="$( TMP="$(mktemp)" || exit 0; call /api/cron/openrouter-budget 30; [ "$CODE" = 200 ] && jget usedMonthUsd || echo '?'; rm -f -- "$TMP" )"
+  [ -n "$after" ] || after='?'
   cost="$(python3 -c 'import sys
 try: print("%.4f" % max(0.0, float(sys.argv[2]) - float(sys.argv[1])))
 except Exception: print("?")' "$USED" "$after")"
-  mv -- "$TMP.route" "$TMP"; CODE="$saved_code"
+  pct="$(python3 -c 'import sys
+try: print(round(float(sys.argv[1]) / float(sys.argv[2]) * 100, 1))
+except Exception: print("?")' "$after" "$BUDGET")"
   log "AI cost this run: \$$cost (UTC month total \$$after of \$$BUDGET cap)"
-  printf '%s,%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "$JOB" "$cost" "$after" "$BUDGET" >> "$STATE_DIR/ai-cost.csv"
+  printf '%s,%s,%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "$JOB" "$cost" "$after" "$BUDGET" "$CODE" >> "$STATE_DIR/ai-cost.csv"
+  budget_thresholds "$pct" "$after"
 }
 
 START="$(date +%s)"

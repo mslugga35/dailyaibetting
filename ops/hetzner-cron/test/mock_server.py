@@ -12,6 +12,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, CONFIG, LOG = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+SEQ_COUNT = {}  # per-path request counter for "seq" rules; reset by POST /__reset
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -25,7 +26,10 @@ class Handler(BaseHTTPRequestHandler):
                 "auth": self.headers.get("Authorization"),
                 "form": dict(urllib.parse.parse_qsl(raw)) if raw else None,
             }) + "\n")
-        if path.startswith("/bot") and path.endswith("/sendMessage"):
+        if path == "/__reset":
+            SEQ_COUNT.clear()
+            rule = {"status": 200, "body": {"ok": True}}
+        elif path.startswith("/bot") and path.endswith("/sendMessage"):
             rule = {"status": 200, "body": {"ok": True}}
         else:
             try:
@@ -33,6 +37,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 rules = {}
             rule = rules.get(path, {"status": 404, "body": {"success": False, "error": "no route"}})
+            # {"seq": [rule1, rule2, ...]}: the Nth request to this path gets ruleN (the last one repeats).
+            if "seq" in rule:
+                SEQ_COUNT[path] = SEQ_COUNT.get(path, 0) + 1
+                seq = rule["seq"]
+                rule = seq[min(SEQ_COUNT[path], len(seq)) - 1]
         time.sleep(rule.get("delay", 0))
         body = json.dumps(rule.get("body", {})).encode()
         try:

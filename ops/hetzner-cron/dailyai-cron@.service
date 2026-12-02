@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/local/lib/dailyai-cron/dailyai-job.sh %i
 # A oneshot unit is never started twice concurrently by systemd; the script also flocks.
-TimeoutStartSec=20min
+TimeoutStartSec=25min
 Nice=10
 StateDirectory=dailyai-cron
 LogsDirectory=dailyai-cron
