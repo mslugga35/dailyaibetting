@@ -1,35 +1,38 @@
 import { Metadata } from 'next';
+import { formatLongDateET } from '@/lib/utils/date';
 
-const currentDate = new Date().toLocaleDateString('en-US', {
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-});
+// Refresh at most every 5 minutes so the dated title never goes stale (HIOP 2026-12-02).
+export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: `Expert Sports Picks Today (${currentDate}) - Expert Capper Consensus | DailyAI`,
-  description: `Expert sports picks from the cappers we track, ranked by consensus agreement. Top consensus (4+), fire picks (3+). NFL, NBA, MLB, NHL.`,
-  keywords: [
-    'expert picks',
-    'expert sports picks',
-    'expert capper picks',
-    'expert picks today',
-    'expert betting picks',
-    'capper consensus',
-    'expert NFL picks',
-    'expert NBA picks',
-    'sports expert predictions',
-    'consensus sports picks',
-  ],
-  openGraph: {
-    title: 'Expert Sports Picks Today - Expert Capper Consensus',
-    description: 'Picks from expert cappers ranked by how many chose the same bet.',
-    type: 'website',
-  },
-  alternates: {
-    canonical: 'https://dailyaibetting.com/expert-picks',
-  },
-};
+// The date is computed per render in Eastern time, not once at module load (it froze at the
+// process-start date: "Today (November 30)" was still shown on Dec 2).
+export async function generateMetadata(): Promise<Metadata> {
+  const currentDate = formatLongDateET();
+  return {
+    title: `Expert Sports Picks Today (${currentDate}) - Expert Capper Consensus | DailyAI`,
+    description: `Expert sports picks from the cappers we track, ranked by consensus agreement. Top consensus (4+), fire picks (3+). NFL, NBA, MLB, NHL.`,
+    keywords: [
+      'expert picks',
+      'expert sports picks',
+      'expert capper picks',
+      'expert picks today',
+      'expert betting picks',
+      'capper consensus',
+      'expert NFL picks',
+      'expert NBA picks',
+      'sports expert predictions',
+      'consensus sports picks',
+    ],
+    openGraph: {
+      title: 'Expert Sports Picks Today - Expert Capper Consensus',
+      description: 'Picks from expert cappers ranked by how many chose the same bet.',
+      type: 'website',
+    },
+    alternates: {
+      canonical: 'https://dailyaibetting.com/expert-picks',
+    },
+  };
+}
 
 const jsonLd = {
   '@context': 'https://schema.org',
