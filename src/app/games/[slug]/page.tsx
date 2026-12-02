@@ -124,7 +124,7 @@ export default async function GamePage({ params }: PageProps) {
     return '';
   };
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

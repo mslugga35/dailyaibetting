@@ -61,7 +61,7 @@ export default function GamesPage() {
     return Array.from(gameMap.values()).sort((a, b) => b.maxCappers - a.maxCappers);
   }, [topOverall]);
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

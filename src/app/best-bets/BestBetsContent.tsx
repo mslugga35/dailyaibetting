@@ -18,7 +18,7 @@ export function BestBetsContent({ initialData }: { initialData: unknown }) {
 
   const topPick = bestBets[0];
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

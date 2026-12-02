@@ -15,7 +15,7 @@ export default function ParlayPicksPage() {
   const firePicks = topOverall.filter(p => p.isFire);
   const parlayLegs = firePicks.slice(0, 6); // Top 6 for 2-leg to 6-leg parlays
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

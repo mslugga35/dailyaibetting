@@ -75,7 +75,7 @@ function formatForDiscord(picks: any[]): object {
     };
   }
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -108,7 +108,7 @@ function formatForTelegram(picks: any[]): string {
     return "No fire picks available right now. Check back later!";
   }
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

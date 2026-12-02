@@ -79,7 +79,7 @@ export default async function HomePage() {
   const hiddenPicksCount = totalConsensusCount - topOverall.length;
   const capperCount = data?.capperCount || 0;
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     year: 'numeric',
     month: 'long',

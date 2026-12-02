@@ -22,7 +22,7 @@ export function PicksContent({ initialData, sport }: { initialData: unknown; spo
   const firePicks = (data?.consensus || []).filter(p => p.isFire);
   const allPicksCount = normalizedCount || allPicks.length;
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',
