@@ -27,6 +27,7 @@ LOCK_DIR="${DAILYAI_LOCK_DIR:-/run/lock}"
 PAID_FLAG="${DAILYAI_PAID_FLAG:-/etc/dailyai-cron/paid-jobs.enabled}"
 ALERT_ENV="${DAILYAI_ALERT_ENV:-/root/.hermes/.env}"
 TELEGRAM_API="${DAILYAI_TELEGRAM_API:-https://api.telegram.org}"
+RECAP_FINAL_HOUR_ET="${DAILYAI_RECAP_FINAL_HOUR_ET:-18}"   # = highest hour in dailyai-blog-recap.timer (a test pins it)
 
 case "$JOB" in
   grade-picks)  ROUTE=/api/cron/grade-picks;         PAID=0; TIMEOUT=170 ;;
@@ -65,11 +66,14 @@ alert() {
     log "alert channel not configured ($ALERT_ENV): logged only"
     return 0
   fi
-  printf 'url = "%s/bot%s/sendMessage"\n' "$TELEGRAM_API" "$token" \
-    | curl -sS -o /dev/null --max-time 10 -K - \
+  # -f: an HTTP error from Telegram counts as not delivered. Returns 1 then (callers may retry).
+  if ! printf 'url = "%s/bot%s/sendMessage"\n' "$TELEGRAM_API" "$token" \
+    | curl -sS -f -o /dev/null --max-time 10 -K - \
         --data-urlencode "chat_id=$chat" \
-        --data-urlencode "text=DailyAI cron [$JOB]: $1" \
-    || log "alert delivery failed"
+        --data-urlencode "text=DailyAI cron [$JOB]: $1"; then
+    log "alert delivery failed"
+    return 1
+  fi
 }
 
 # One run of a job at a time: a slow run is never overlapped by the next timer or a manual run.
@@ -94,7 +98,7 @@ if [ -z "$SECRET" ]; then alert "CRON_SECRET missing from $APP_ENV: not run"; ex
 if [[ ! "$SECRET" =~ ^[A-Za-z0-9._~+/=-]+$ ]]; then alert "CRON_SECRET has unexpected characters: not run"; exit 1; fi
 
 TMP="$(mktemp)"
-trap 'rm -f -- "$TMP"' EXIT
+trap 'rm -f -- "$TMP" "$TMP.route"' EXIT
 
 # GET $1 with the cron bearer, timeout $2 s. Body -> $TMP, status -> $CODE (000 = no response).
 call() {
@@ -124,22 +128,40 @@ if [ "$PAID" = 1 ]; then
     alert "budget check refused (HTTP $CODE, ${PCT}% of \$${BUDGET} used): paid job NOT run. $(jget error | head -c 200)"
     exit 1
   fi
-  for t in 80 50; do
+  # Owner thresholds (HIOP 2026-12-02): 50 / 75 / 90 / 100 % of the cap, once per UTC month each.
+  for t in 100 90 75 50; do
     if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$PCT" "$t" 2>/dev/null; then
       if [ ! -f "$STATE_DIR/budget-alert-$MONTH_UTC-$t" ]; then
         touch "$STATE_DIR/budget-alert-$MONTH_UTC-$t"
-        alert "AI (Claude API) spend is ${PCT}% of the \$${BUDGET} monthly cap (\$${USED} used, UTC month $MONTH_UTC)"
+        alert "AI (Claude API) spend passed ${t}%: ${PCT}% of the \$${BUDGET} monthly cap (\$${USED} used, UTC month $MONTH_UTC)"
       fi
       break
     fi
   done
 fi
 
+# Per-job AI cost (HIOP 2026-12-02): month spend after the run minus before it. Paid jobs share one
+# lock, so the difference belongs to this run. Appends to $STATE_DIR/ai-cost.csv
+# (utc_time,job,cost_usd,month_total_usd,cap_usd). Keeps the route's CODE and body intact.
+record_cost() {
+  local saved_code="$CODE" after cost
+  cp -- "$TMP" "$TMP.route"
+  call /api/cron/openrouter-budget 30
+  after="$(jget usedMonthUsd)"
+  cost="$(python3 -c 'import sys
+try: print("%.4f" % max(0.0, float(sys.argv[2]) - float(sys.argv[1])))
+except Exception: print("?")' "$USED" "$after")"
+  mv -- "$TMP.route" "$TMP"; CODE="$saved_code"
+  log "AI cost this run: \$$cost (UTC month total \$$after of \$$BUDGET cap)"
+  printf '%s,%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "$JOB" "$cost" "$after" "$BUDGET" >> "$STATE_DIR/ai-cost.csv"
+}
+
 START="$(date +%s)"
 call "$ROUTE" "$TIMEOUT"
 DUR=$(( $(date +%s) - START ))
 BODY="$(head -c 600 "$TMP" | tr '\r\n' '  ' | sed -E 's/Bearer [^ "]+/Bearer [REDACTED]/g')"
 SUCCESS="$(jget success)"
+if [ "$PAID" = 1 ]; then record_cost; fi
 
 if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   log "OK (HTTP 200, ${DUR}s): $BODY"
@@ -147,8 +169,20 @@ if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"; fi
   exit 0
 fi
-if [ "$JOB" = blog-recap ] && [ "$CODE" = 404 ]; then
+# Only the route's own "no picks yet" answer is quiet. Any other 404 (a missing route after a bad
+# deploy answers with an HTML page) falls through to the FAILED alert below.
+if [ "$JOB" = blog-recap ] && [ "$CODE" = 404 ] && [[ "$(jget error)" == "No consensus picks"* ]]; then
   log "no consensus picks yet: nothing to write (HTTP 404, ${DUR}s)"
+  # The timer retries until 18:40 ET. If the last try still has nothing, say so once:
+  # a day without a recap is never silent (11-25 and 11-27 were). Stamped only once delivered.
+  HOUR_ET="$(TZ=America/New_York date +%-H)"
+  if [ "$HOUR_ET" -ge "$RECAP_FINAL_HOUR_ET" ] \
+     && [ "$(cat "$STATE_DIR/blog-recap.no-picks-notice" 2>/dev/null)" != "$TODAY_ET" ]; then
+    MSG="no recap for $TODAY_ET: no fire consensus (3+ cappers) by the last try. Nothing failed."
+    if alert "$MSG" || { sleep "${DAILYAI_ALERT_RETRY_S:-30}"; alert "$MSG"; }; then
+      printf '%s\n' "$TODAY_ET" > "$STATE_DIR/blog-recap.no-picks-notice"
+    fi
+  fi
   exit 0
 fi
 alert "FAILED (HTTP $CODE, ${DUR}s): $(printf '%s' "$BODY" | head -c 300)"

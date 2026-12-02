@@ -84,7 +84,9 @@ check "... and logs why"                          grep -q 'paid jobs disabled' "
 
 touch "$T/paid.enabled"
 check "with flag + budget headroom: runs"         [ "$(run ai-picks)" = 0 ]
-check "budget checked before the job"             python3 -c 'import json,sys; p=[json.loads(l)["path"] for l in open(sys.argv[1])]; sys.exit(0 if p==["/api/cron/openrouter-budget","/api/cron/ai-picks"] else 1)' "$T/req.jsonl"
+check "budget checked before the job (and re-read after for the cost)" python3 -c 'import json,sys; p=[json.loads(l)["path"] for l in open(sys.argv[1])]; sys.exit(0 if p==["/api/cron/openrouter-budget","/api/cron/ai-picks","/api/cron/openrouter-budget"] else 1)' "$T/req.jsonl"
+check "per-job cost row written"                  python3 -c 'import sys; r=open(sys.argv[1]).read().strip().split(","); sys.exit(0 if len(r)==5 and r[1]=="ai-picks" and r[2]=="0.0000" and r[3]=="2.5" and r[4]=="20" else 1)' "$T/state/ai-cost.csv"
+check "cost logged"                               grep -q 'AI cost this run: \$0.0000' "$T/log/ai-picks.log"
 check "success stamped with today's ET date"      [ "$(cat "$T/state/ai-picks.last-success")" = "$(TZ=America/New_York date +%F)" ]
 check "second run same ET day is skipped"         [ "$(run ai-picks)" = 0 ]
 check "... with no extra request"                 [ "$(count /api/cron/ai-picks)" = 1 ]
@@ -109,10 +111,28 @@ check "... route not called"                      [ "$(count /api/cron/daily-ai-
 reset '{"/api/cron/openrouter-budget": {"status":200,"body":{"success":true,"allowed":true,"pct":85,"usedMonthUsd":17,"budgetUsd":20}}, "/api/cron/daily-ai-picks": {"status":200,"body":{"success":true}}, "/api/cron/ai-picks": {"status":200,"body":{"success":true}}}'
 touch "$T/paid.enabled"
 run daily-report > /dev/null
-check "85% spend: one 80% alert"                  [ "$(alerts)" = 1 ]
+check "85% spend: one 75% alert"                  [ "$(alerts)" = 1 ]
+check "... says which threshold"                  grep -q 'passed 75%' "$T/log/daily-report.log"
 run ai-picks > /dev/null
 check "... not repeated the same month"           [ "$(alerts)" = 1 ]
 check "... jobs still run under the cap"          [ "$(count /api/cron/ai-picks)" = 1 ]
+
+reset '{"/api/cron/openrouter-budget": {"status":200,"body":{"success":true,"allowed":true,"pct":95,"usedMonthUsd":9.5,"budgetUsd":10}}, "/api/cron/ai-picks": {"status":200,"body":{"success":true}}}'
+touch "$T/paid.enabled"
+run ai-picks > /dev/null
+check "95% spend: one 90% alert"                  bash -c "[ \"\$(python3 -c 'import json,sys; print(sum(1 for l in open(sys.argv[1]) if json.loads(l)[\"path\"].endswith(\"/sendMessage\")))' '$T/req.jsonl')\" = 1 ] && grep -q 'passed 90%' '$T/log/ai-picks.log'"
+touch "$T/state/budget-alert-$(date -u +%Y-%m)-90"
+reset '{"/api/cron/openrouter-budget": {"status":200,"body":{"success":true,"allowed":true,"pct":100,"usedMonthUsd":10,"budgetUsd":10}}, "/api/cron/ai-picks": {"status":200,"body":{"success":true}}}'
+touch "$T/paid.enabled"
+run ai-picks > /dev/null
+check "100% spend: a 100% alert"                  grep -q 'passed 100%' "$T/log/ai-picks.log"
+
+reset "{$BUDGET_OK, \"/api/cron/ai-picks\": {\"status\":500,\"body\":{\"success\":false,\"error\":\"model down\"}}}"
+touch "$T/paid.enabled"
+check "paid route 500 still exits 1 after the cost re-read" [ "$(run ai-picks)" = 1 ]
+check "... FAILED alert keeps the route's HTTP code" grep -q 'FAILED (HTTP 500' "$T/log/ai-picks.log"
+check "... cost row still written"                [ "$(wc -l < "$T/state/ai-cost.csv")" = 1 ]
+check "... no temp file left behind"              bash -c "! ls /tmp/tmp.*.route 2>/dev/null | grep -q ."
 
 reset "{$BUDGET_OK, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"skipped\":true,\"message\":\"Skipped: no expert picks\"}}}"
 touch "$T/paid.enabled"

@@ -9,7 +9,7 @@ Each timer calls one cron route on the app over loopback (`127.0.0.1:3103`) with
 | `dailyai-grade-picks` | 03:15 daily | `/api/cron/grade-picks` | free (ESPN scores) |
 | `dailyai-ai-picks` | 10:00 daily | `/api/cron/ai-picks` | paid: Claude API Sonnet 4.6 (included Max-plan API credit) |
 | `dailyai-daily-report` | 10:20 daily | `/api/cron/daily-ai-picks` | paid: Claude API Sonnet 4.6 (+ posts to Discord if `DISCORD_CONSENSUS_WEBHOOK_URL` is set) |
-| `dailyai-blog-recap` | 10:40 daily | `/api/cron/generate-blog-recap` | free (data template, no model; since 2026-11-24) |
+| `dailyai-blog-recap` | 10:40 daily, retried 12:40 / 14:40 / 16:40 / 18:40 until written (one post per ET day; later runs are no-ops). No fire picks by 18:40 = one Telegram notice | `/api/cron/generate-blog-recap` | free (data template, no model; since 2026-11-24) |
 
 03:15 avoids the hour DST skips (spring) or repeats (fall).
 
@@ -22,7 +22,8 @@ Each timer calls one cron route on the app over loopback (`127.0.0.1:3103`) with
 - **Budget cap, enforced in the app** (`src/lib/utils/ai-model.ts`): every Claude API call first reserves its worst-case cost in this UTC month's ledger (`AI_SPEND_LEDGER_PATH`) and is refused if that could exceed `AI_MONTHLY_BUDGET_USD`; the real cost from `usage` replaces the reservation afterwards. Second stop: the Console organization has no payment method and no auto-reload, so Anthropic stops serving when the included credit is used up. There is never a fallback to another provider.
   - Unset budget, failed usage check, or unknown model price means **no call**.
   - Calls are serialized in-process. The ledger is written atomically; a corrupt or unreadable ledger refuses the call.
-- **Alerts:** failures, budget refusals, and 50% / 80% spend (once per month each) go to the ops Telegram chat (`/root/.hermes/.env`, same as `hetzner-ops-watchdog`).
+- **Alerts:** failures, budget refusals, and 50% / 75% / 90% / 100% spend (once per month each; owner thresholds 2026-12-02) go to the ops Telegram chat (`/root/.hermes/.env`, same as `hetzner-ops-watchdog`). Blog recap: a day with no fire picks by the 18:40 ET try gets one notice (stamped in `/var/lib/dailyai-cron/blog-recap.no-picks-notice` only once Telegram accepted it). A 404 that is not the route's "No consensus picks" answer is a failure, not a quiet skip.
+- **Cost per job:** every paid run re-reads the month spend afterwards and appends `utc_time,job,cost_usd,month_total_usd,cap_usd` to `/var/lib/dailyai-cron/ai-cost.csv` (paid jobs share one lock, so the difference belongs to that run).
 - **Logs:** `/var/log/dailyai-cron/<job>.log` (weekly rotation, 8 kept) plus the journal (`journalctl -u 'dailyai-cron@*'`).
 - **Secrets:** CRON_SECRET and the Telegram token pass through curl configs on stdin, never on a command line. Response bodies are logged with any `Bearer …` redacted.
 
@@ -34,7 +35,7 @@ bash /usr/local/lib/dailyai-cron/dailyai-job.sh grade-picks   # run once now, ch
 ```
 
 ### Enable paid jobs (only after the spend is approved)
-1. Add `ANTHROPIC_API_KEY` (dedicated DailyAI key), `AI_MONTHLY_BUDGET_USD=15` and `AI_SPEND_LEDGER_PATH=/var/lib/dailyai/ai-spend.json` to `/root/apps/dailyaibetting/.env.local`. Create the spend ledger once (a missing ledger refuses every paid call):
+1. Add `ANTHROPIC_API_KEY` (dedicated DailyAI key), `AI_MONTHLY_BUDGET_USD=10` (owner-approved hard cap, 2026-12-02) and `AI_SPEND_LEDGER_PATH=/var/lib/dailyai/ai-spend.json` to `/root/apps/dailyaibetting/.env.local`. Create the spend ledger once (a missing ledger refuses every paid call):
    `mkdir -p /var/lib/dailyai && printf '{"month":"%s","spentUsd":0,"calls":0}' "$(date -u +%Y-%m)" > /var/lib/dailyai/ai-spend.json && chmod 600 /var/lib/dailyai/ai-spend.json`
    Then run `pm2 restart dailyaibetting`.
 2. Check the cap: `bash /usr/local/lib/dailyai-cron/dailyai-job.sh ai-picks`. It must log `paid jobs disabled` (flag not set yet).
