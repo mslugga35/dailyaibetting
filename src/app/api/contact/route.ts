@@ -3,26 +3,12 @@ import { isRateLimited, isValidEmail, getClientIp, getSupabaseAdmin } from '@/li
 
 export const dynamic = 'force-dynamic';
 
-async function sendContactNotification(name: string, email: string, message: string) {
-  const webhookUrl = process.env.N8N_CONTACT_EMAIL_WEBHOOK;
-  if (!webhookUrl) return;
-
-  const res = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name,
-      email,
-      message,
-      site: 'dailyaibetting',
-      timestamp: new Date().toISOString(),
-    }),
-  });
-
-  if (!res.ok) {
-    console.error('[contact] Notification webhook error:', res.status);
-  }
-}
+/**
+ * Marks rows from this site. `contact_messages` lives on the shared Supabase project A and has no `site` column
+ * (other sites write to it too), so the source goes in `reason`. The owner is notified by a server job that
+ * watches for new rows with this reason; the old n8n webhook was retired (owner decisions E1/R6, 2026-12-03).
+ */
+export const CONTACT_REASON = 'DailyAI contact form';
 
 export async function POST(request: Request) {
   try {
@@ -48,15 +34,12 @@ export async function POST(request: Request) {
 
     const db = getSupabaseAdmin();
     const { error: dbError } = await db.from('contact_messages')
-      .insert({ name, email, message, site: 'dailyaibetting' });
+      .insert({ name, email, message, reason: CONTACT_REASON });
 
     if (dbError) {
-      console.error('[contact] DB error:', dbError.message);
+      console.error('[contact] DB error:', dbError.code, dbError.message);
       return NextResponse.json({ error: 'Failed to save message' }, { status: 500 });
     }
-
-    // Send notification (non-blocking)
-    sendContactNotification(name, email, message).catch(() => {});
 
     return NextResponse.json({ success: true });
   } catch (err) {
