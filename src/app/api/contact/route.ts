@@ -5,8 +5,9 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Marks rows from this site. `contact_messages` lives on the shared Supabase project A and has no `site` column
- * (other sites write to it too), so the source goes in `reason`. The owner is notified by a server job that
- * watches for new rows with this reason; the old n8n webhook was retired (owner decisions E1/R6, 2026-12-03).
+ * (other sites write to it too), so the source goes in `reason`. Owner notification is NOT done here: the Hetzner job
+ * hiop/bin/contact-notify.mjs (installed with this deploy) watches for new rows with this reason and alerts via the
+ * ops Telegram channel. The old n8n webhook was retired (owner decisions E1/R6, 2026-12-03).
  */
 export const CONTACT_REASON = 'DailyAI contact form';
 

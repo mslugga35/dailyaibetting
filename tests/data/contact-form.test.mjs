@@ -24,16 +24,6 @@ test('a valid message is saved and the visitor gets success', async () => {
   assert.equal(rows[0].reason, route.CONTACT_REASON);
 });
 
-test('the insert names only columns the live table has (no `site`)', async () => {
-  await post(valid);
-  const insert = harness().db.log.find((l) => l.table === 'contact_messages' && l.op === 'insert');
-  assert.ok(insert, 'expected an insert');
-  const live = ['id', 'name', 'email', 'reason', 'message', 'status', 'created_at', 'responded_at', 'notes'];
-  const rows = Array.isArray(insert.rows ?? insert.values) ? (insert.rows ?? insert.values) : [insert.rows ?? insert.values ?? {}];
-  for (const r of rows) for (const col of Object.keys(r || {})) assert.ok(live.includes(col), `unknown column ${col}`);
-  assert.equal(harness().db.dump('contact_messages').length, 1);
-});
-
 test('the fake DB rejects an unknown column the way PostgREST does', async () => {
   const { error } = await harness().db.from('contact_messages').insert({ name: 'a', email: 'b@c.d', message: 'x', site: 'dailyaibetting' });
   assert.equal(error?.code, 'PGRST204');
