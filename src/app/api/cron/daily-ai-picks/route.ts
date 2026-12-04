@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cronAuthGuard } from '@/lib/api-helpers';
 import { generateFreshReport } from '@/lib/daily-ai-picks/generate';
+import { postToDiscordWebhook, type DiscordDelivery } from '@/lib/utils/discord';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -17,8 +18,7 @@ const DISCORD_WEBHOOK = process.env.DISCORD_CONSENSUS_WEBHOOK_URL;
 
 // ── Discord Posting ─────────────────────────────────────────────────────────
 
-async function postToDiscord(report: string) {
-  if (!DISCORD_WEBHOOK) return;
+async function postToDiscord(report: string): Promise<DiscordDelivery> {
 
   const now = new Date().toLocaleTimeString('en-US', {
     hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
@@ -37,28 +37,7 @@ async function postToDiscord(report: string) {
   // Discord limit is 2000 chars per message — split into chunks
   const chunks = splitIntoChunks(fullContent, 1950);
 
-  for (const chunk of chunks) {
-    try {
-      const res = await fetch(DISCORD_WEBHOOK, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: chunk }),
-      });
-
-      if (!res.ok) {
-        console.error(`[Discord] Failed (${res.status})`);
-        break;
-      }
-
-      // Rate limit: wait 1s between messages
-      if (chunks.indexOf(chunk) < chunks.length - 1) {
-        await new Promise(r => setTimeout(r, 1000));
-      }
-    } catch (e) {
-      console.error(`[Discord] Error: ${e instanceof Error ? e.message : e}`);
-      break;
-    }
-  }
+  return postToDiscordWebhook(DISCORD_WEBHOOK, chunks);
 }
 
 /**
@@ -97,13 +76,13 @@ export async function GET(req: NextRequest) {
     }
 
     // Post to Discord consensus channel
-    await postToDiscord(result.report);
+    const discord = await postToDiscord(result.report);
 
     return NextResponse.json({
       success: true,
       generatedAt: result.generatedAt,
       reportLength: result.report.length,
-      discordPosted: !!DISCORD_WEBHOOK,
+      discord,
       stats: result.dataStats,
     });
   } catch (error) {

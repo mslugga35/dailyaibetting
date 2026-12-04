@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DailyAI scheduled job runner (Hetzner). One invocation = one job; systemd timers call it.
 #
-#   dailyai-job.sh <grade-picks|ai-picks|daily-report|blog-recap> [--force]
+#   dailyai-job.sh <grade-picks|ai-picks|daily-report|blog-recap|delivery-check> [--force]
 #
 # Guarantees
 #   - auth:      CRON_SECRET is read from the app's .env.local and sent as a Bearer
@@ -34,7 +34,8 @@ case "$JOB" in
   ai-picks)     ROUTE=/api/cron/ai-picks;            PAID=1; TIMEOUT=360 ;;  # model <= 240 s
   daily-report) ROUTE=/api/cron/daily-ai-picks;      PAID=1; TIMEOUT=420 ;;  # data ~60-120 s + model <= 240 s
   blog-recap)   ROUTE=/api/cron/generate-blog-recap; PAID=0; TIMEOUT=170 ;;  # data template, no model (2026-11-24)
-  *) echo "usage: $0 <grade-picks|ai-picks|daily-report|blog-recap> [--force]" >&2; exit 64 ;;
+  delivery-check) ROUTE=/api/daily-bets;             PAID=0; TIMEOUT=60 ;;   # read-only, what a Pro customer sees
+  *) echo "usage: $0 <grade-picks|ai-picks|daily-report|blog-recap|delivery-check> [--force]" >&2; exit 64 ;;
 esac
 if [ -n "$FORCE" ] && [ "$FORCE" != "--force" ]; then echo "unknown option: $FORCE" >&2; exit 64; fi
 TIMEOUT="${DAILYAI_TIMEOUT:-$TIMEOUT}"
@@ -175,10 +176,32 @@ BODY="$(head -c 600 "$TMP" | tr '\r\n' '  ' | sed -E 's/Bearer [^ "]+/Bearer [RE
 SUCCESS="$(jget success)"
 if [ "$PAID" = 1 ]; then record_cost; fi
 
+# Same-day alarm for a silent stop on either channel (owner 2026-12-02). It looks at what was
+# DELIVERED today, so it also catches what the jobs cannot report: a disabled timer, a missing
+# paid flag, a skipped run, or a Discord post that was refused.
+if [ "$JOB" = delivery-check ] && [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
+  MISSING="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+out=[]
+if not d.get("aiReport"): out.append("daily report on the site")
+if not d.get("botPicks"): out.append("AI picks on the site")
+print(", ".join(out))' "$TMP")" || MISSING="site check unreadable"
+  [ "$(cat "$STATE_DIR/daily-report.discord-ok" 2>/dev/null)" = "$TODAY_ET" ] || MISSING="${MISSING:+$MISSING, }daily report on Discord"
+  [ "$(cat "$STATE_DIR/ai-picks.discord-ok" 2>/dev/null)" = "$TODAY_ET" ] || MISSING="${MISSING:+$MISSING, }AI picks on Discord"
+  if [ -z "$MISSING" ]; then log "OK: site and Discord both delivered for $TODAY_ET"; exit 0; fi
+  MSG="NOT DELIVERED for $TODAY_ET: $MISSING"
+  alert "$MSG" || { sleep "${DAILYAI_ALERT_RETRY_S:-30}"; alert "$MSG"; }
+  exit 1
+fi
+
 if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   log "OK (HTTP 200, ${DUR}s): $BODY"
   # A skipped run (e.g. no expert picks yet) made no paid call: leave the day open for a manual retry.
-  if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"; fi
+  if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then
+    printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"
+    # Read by delivery-check. A refused Discord post is not retried: that would pay for the model again.
+    if [ "$(jget discord)" = posted ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.discord-ok"; fi
+  fi
   exit 0
 fi
 # Only the route's own "no picks yet" answer is quiet. Any other 404 (a missing route after a bad
