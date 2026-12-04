@@ -43,6 +43,7 @@ export async function GET(request: Request) {
       success: true,
       message: `Generated ${result.pickCount} AI picks`,
       pickCount: result.pickCount,
+      discord: result.discord,
       picks: result.picks.map(p => ({
         sport: p.sport,
         team: p.team,

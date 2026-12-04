@@ -14,7 +14,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${DAILYAI_ROOT:-}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
-JOBS=(grade-picks ai-picks daily-report blog-recap)
+JOBS=(grade-picks ai-picks daily-report blog-recap delivery-check)
 
 for j in "$@"; do
   case " ${JOBS[*]} " in *" $j "*) ;; *) echo "unknown job: $j (expected: ${JOBS[*]})" >&2; exit 64 ;; esac

@@ -16,6 +16,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getServiceRoleClient } from '@/lib/supabase/service';
 import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
+import { postToDiscordWebhook, type DiscordDelivery } from '@/lib/utils/discord';
 import { consensusSection } from '@/lib/ai-picks/consensus-section';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -37,6 +38,8 @@ interface EngineResult {
   /** why nothing was generated (no paid call was made) */
   skipReason?: 'already_generated' | 'no_expert_picks';
   pickCount: number;
+  /** set only when picks were generated */
+  discord?: DiscordDelivery;
   dataStats: {
     expertPicks: number;
     mlbGames: number;
@@ -246,8 +249,8 @@ async function alreadyGenerated(): Promise<boolean> {
 const DISCORD_WEBHOOK = process.env.AI_PICKS_DISCORD_WEBHOOK || '';
 const MOCK_BANKROLL = 1000; // $1000 starting bankroll, $10 flat bets
 
-async function postToDiscord(picks: AIPick[]): Promise<void> {
-  if (!DISCORD_WEBHOOK) return;
+async function postToDiscord(picks: AIPick[]): Promise<DiscordDelivery> {
+  if (!DISCORD_WEBHOOK) return 'not_configured';
 
   // Fetch current record from DB
   let record = { wins: 0, losses: 0, pushes: 0, winPct: 0 };
@@ -294,13 +297,7 @@ async function postToDiscord(picks: AIPick[]): Promise<void> {
 
   msg += `\n*$10 flat bets | Graded daily via ESPN | Locked at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET*`;
 
-  try {
-    await fetch(DISCORD_WEBHOOK, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: msg.slice(0, 2000) }),
-    });
-  } catch { /* non-fatal */ }
+  return postToDiscordWebhook(DISCORD_WEBHOOK, [msg.slice(0, 2000)]);
 }
 
 // ── Main Entry Point ─────────────────────────────────────────────────────────
@@ -328,16 +325,16 @@ export async function generateAIPicks(force = false): Promise<EngineResult> {
   // Parse and validate
   const picks = parsePicks(raw);
 
-  // Save to DB + post to Discord in parallel (Discord is fire-and-forget)
-  const [saved] = await Promise.all([
-    savePicks(picks),
-    postToDiscord(picks),
-  ]);
+  // Save first: picks that did not reach the site must not go out on Discord (a retry would
+  // post them twice). A Discord failure never fails the run; it is reported in `discord`.
+  const saved = await savePicks(picks);
+  const discord = await postToDiscord(picks);
 
   return {
     picks,
     generated: true,
     pickCount: saved,
+    discord,
     dataStats: {
       expertPicks: context.expertPicks.picks.length,
       mlbGames: context.mlbSchedule.length,

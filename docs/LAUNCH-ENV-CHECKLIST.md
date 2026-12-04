@@ -50,5 +50,5 @@ Values are never stored in git. Tick each box after verifying in the dashboard, 
 | `AI_SPEND_LEDGER_PATH` | — (unset = no paid calls) | e.g. `/var/lib/dailyai/ai-spend.json`, outside the app dir, writable by the pm2 user (root), single app instance. Create once: `{"month":"YYYY-MM","spentUsd":0,"calls":0}`. A missing file refuses paid calls. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MONTHLY_BUDGET_USD` | — | Retired 2026-11-24: no code reads them. Safe to remove from `.env.local` now (owner deletes the key in the OpenRouter dashboard). |
 | `NEXT_PUBLIC_GA_ID` | — | Analytics. |
-| `AI_PICKS_DISCORD_WEBHOOK`, `DISCORD_CONSENSUS_WEBHOOK_URL`, `N8N_*_WEBHOOK`, `GOOGLE_SHEET_WEBHOOK`, `BLOG_API_KEY` | — | n8n/Sheet webhooks are no longer called (DAI-26); the n8n blog workflow was removed; the blog recap is a $0 data template. |
+| `AI_PICKS_DISCORD_WEBHOOK`, `DISCORD_CONSENSUS_WEBHOOK_URL`, `N8N_*_WEBHOOK`, `GOOGLE_SHEET_WEBHOOK`, `BLOG_API_KEY` | — | n8n/Sheet webhooks are no longer called (DAI-26). **The two Discord webhooks ARE still called** (AI picks, daily report): do not unset them; the n8n blog workflow was removed; the blog recap is a $0 data template. |
 | `LOG_LEVEL` | info | |

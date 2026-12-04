@@ -169,6 +169,28 @@ check "blog-recap runs without the paid flag"      [ "$(run blog-recap)" = 0 ]
 check "... route called once"                      [ "$(count /api/cron/generate-blog-recap)" = 1 ]
 check "... no AI budget check"                     [ "$(count /api/cron/openrouter-budget)" = 0 ]
 
+echo "== delivery-check (site + Discord)"
+TODAY="$(TZ=America/New_York date +%F)"
+FULL='"/api/daily-bets": {"status":200,"body":{"success":true,"aiReport":"text","botPicks":[{"team":"X"}]}}'
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "both channels delivered: exits 0"          [ "$(run delivery-check)" = 0 ]
+check "... no alert"                              [ "$(alerts)" = 0 ]
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"failed\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "refused Discord post: exits 1"             [ "$(run delivery-check)" = 1 ]
+check "... one alert"                             [ "$(alerts)" = 1 ]
+check "... naming only that channel"              grep -q "ALERT: NOT DELIVERED for $TODAY: AI picks on Discord\$" "$T/log/delivery-check.log"
+check "... the paid job is not re-run"            [ "$(run ai-picks)$(count /api/cron/ai-picks)" = 01 ]
+reset '{"/api/daily-bets": {"status":200,"body":{"success":true,"aiReport":null,"botPicks":[]}}}'
+check "paid flag missing (silent skip) still pages" [ "$(run ai-picks)$(run delivery-check)" = 01 ]
+check "... names all four missing deliveries"     grep -q 'daily report on the site, AI picks on the site, daily report on Discord, AI picks on Discord' "$T/log/delivery-check.log"
+reset "{$FULL}"; mkdir -p "$T/state"
+echo 2020-01-01 > "$T/state/ai-picks.discord-ok"; echo "$TODAY" > "$T/state/daily-report.discord-ok"
+check "an old Discord stamp does not count"       [ "$(run delivery-check)" = 1 ]
+reset '{"/api/daily-bets": {"status":500,"body":{"success":false}}}'
+check "site API down: exits 1 and alerts"         [ "$(run delivery-check)$(alerts)" = 11 ]
+
 echo "== config errors"
 reset '{"/api/cron/grade-picks": {"status":200,"body":{"success":true}}}'
 DAILYAI_ENV_FILE="$T/missing.env" bash "$JOBSH" grade-picks > /dev/null 2>&1; rc=$?
@@ -188,7 +210,7 @@ echo "== schedules (America/New_York, across DST)"
 next_utc() { # $1 OnCalendar, $2 base time (UTC) -> next elapse in UTC
   systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
 }
-for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40"; do
+for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
   IFS='|' read -r job t winter summer <<< "$spec"
   oncal="$(sed -n 's/^OnCalendar=//p' "$SRC/dailyai-$job.timer")"
   check "$job timer is '*-*-* $t America/New_York'" [ "$oncal" = "*-*-* $t America/New_York" ]
@@ -214,7 +236,7 @@ R="$T/root"; mkdir -p "$R"
 printf '#!/bin/sh\necho "$*" >> %s\n' "$T/systemctl.log" > "$T/systemctl"; chmod +x "$T/systemctl"
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/install.sh" grade-picks > /dev/null
 check "runner installed 0755"                     [ "$(stat -c %a "$R/usr/local/lib/dailyai-cron/dailyai-job.sh")" = 755 ]
-check "service + 4 timers installed"              [ "$(ls "$R/etc/systemd/system" | wc -l)" = 5 ]
+check "service + 5 timers installed"              [ "$(ls "$R/etc/systemd/system" | wc -l)" = 6 ]
 check "only grade-picks enabled"                  bash -c "[ \"\$(grep -c 'enable --now' '$T/systemctl.log')\" = 1 ] && grep -q 'enable --now dailyai-grade-picks.timer' '$T/systemctl.log'"
 check "paid flag NOT created by install"          [ ! -e "$R/etc/dailyai-cron/paid-jobs.enabled" ]
 check "install rejects an unknown job"            bash -c "! DAILYAI_ROOT='$R' SYSTEMCTL='$T/systemctl' bash '$SRC/install.sh' grade-picks bogus >/dev/null 2>&1"
@@ -222,7 +244,7 @@ mkdir -p "$R/var/log/dailyai-cron" && echo keep > "$R/var/log/dailyai-cron/grade
 touch "$R/etc/dailyai-cron/paid-jobs.enabled"
 : > "$T/systemctl.log"
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/uninstall.sh" > /dev/null
-check "uninstall disables all 4 timers"           [ "$(grep -c 'disable --now dailyai-' "$T/systemctl.log")" = 4 ]
+check "uninstall disables all 5 timers"           [ "$(grep -c 'disable --now dailyai-' "$T/systemctl.log")" = 5 ]
 check "uninstall removes units + runner + flag"   bash -c "[ -z \"\$(ls -A '$R/etc/systemd/system')\" ] && [ ! -e '$R/usr/local/lib/dailyai-cron' ] && [ ! -e '$R/etc/dailyai-cron' ]"
 check "uninstall keeps logs by default"           [ -f "$R/var/log/dailyai-cron/grade-picks.log" ]
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/uninstall.sh" --purge > /dev/null

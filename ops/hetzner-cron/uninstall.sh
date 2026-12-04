@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="${DAILYAI_ROOT:-}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
-JOBS=(grade-picks ai-picks daily-report blog-recap)
+JOBS=(grade-picks ai-picks daily-report blog-recap delivery-check)
 PURGE="${1:-}"
 if [ -n "$PURGE" ] && [ "$PURGE" != "--purge" ]; then echo "usage: $0 [--purge]" >&2; exit 64; fi
 
