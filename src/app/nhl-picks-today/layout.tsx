@@ -1,33 +1,36 @@
 import { Metadata } from 'next';
+import { formatLongDateET } from '@/lib/utils/date';
 
-const currentDate = new Date().toLocaleDateString('en-US', {
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-});
+// Refresh at most every 5 minutes so the dated title never goes stale (HIOP 2026-12-02).
+export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: `Free NHL Picks Today (${currentDate}) - Expert Consensus | DailyAI`,
-  description: `Get today's free NHL picks from a consensus of multiple expert cappers. Fire picks where 3+ cappers agree. Pucklines, moneylines, and totals.`,
-  keywords: [
-    'NHL picks today',
-    'free NHL picks',
-    'NHL expert picks',
-    'NHL consensus picks',
-    'NHL betting picks',
-    'NHL puckline picks',
-    'NHL moneyline picks',
-    'hockey picks today',
-  ],
-  openGraph: {
-    title: 'Free NHL Picks Today - Expert Consensus',
-    description: 'Consensus picks from multiple expert cappers. Fire picks where 3+ cappers agree.',
-    type: 'website',
-  },
-  alternates: {
-    canonical: 'https://dailyaibetting.com/nhl-picks-today',
-  },
-};
+// The date is computed per render in Eastern time, not once at module load (it froze at the
+// process-start date: "Today (November 30)" was still shown on Dec 2).
+export async function generateMetadata(): Promise<Metadata> {
+  const currentDate = formatLongDateET();
+  return {
+    title: `Free NHL Picks Today (${currentDate}) - Expert Consensus | DailyAI`,
+    description: `Get today's free NHL picks from a consensus of multiple expert cappers. Fire picks where 3+ cappers agree. Pucklines, moneylines, and totals.`,
+    keywords: [
+      'NHL picks today',
+      'free NHL picks',
+      'NHL expert picks',
+      'NHL consensus picks',
+      'NHL betting picks',
+      'NHL puckline picks',
+      'NHL moneyline picks',
+      'hockey picks today',
+    ],
+    openGraph: {
+      title: 'Free NHL Picks Today - Expert Consensus',
+      description: 'Consensus picks from multiple expert cappers. Fire picks where 3+ cappers agree.',
+      type: 'website',
+    },
+    alternates: {
+      canonical: 'https://dailyaibetting.com/nhl-picks-today',
+    },
+  };
+}
 
 const jsonLd = {
   '@context': 'https://schema.org',

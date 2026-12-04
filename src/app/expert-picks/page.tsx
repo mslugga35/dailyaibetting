@@ -1,4 +1,5 @@
 'use client';
+import { formatLongDateET } from '@/lib/utils/date';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -16,12 +17,7 @@ export default function ExpertPicksPage() {
   const premiumPicks = expertPicks.filter(p => p.capperCount >= 4);
   const firePicks = expertPicks.filter(p => p.isFire);
 
-  const today = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const today = formatLongDateET(new Date(), true);
 
   const getFireEmoji = (pick: { capperCount: number; isFire?: boolean }) => {
     // An out-voted opposite side keeps 3+ cappers but is not fire (2026-11-19).

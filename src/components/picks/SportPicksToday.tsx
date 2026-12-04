@@ -1,4 +1,5 @@
 'use client';
+import { formatLongDateET } from '@/lib/utils/date';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { OppositeSideNote } from '@/components/picks/OppositeSideNote';
@@ -25,12 +26,7 @@ export function SportPicksToday({ sport, label }: { sport: string; label: string
   const totalFire = data?.firePickCount ?? firePicks.length;
   const lockedCount = Math.max(0, totalCount - nhlPicks.length);
 
-  const today = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const today = formatLongDateET(new Date(), true);
 
   const getFireEmoji = (pick: { capperCount: number; isFire?: boolean }) => {
     if (pick.isFire === false) return '';

@@ -53,7 +53,7 @@ export function DailyBetsContent({ initialData }: { initialData: unknown }) {
     [data?.aiReport],
   );
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     year: 'numeric',
     month: 'long',
@@ -72,8 +72,8 @@ export function DailyBetsContent({ initialData }: { initialData: unknown }) {
 
   const formatForDiscord = () => {
     if (!data) return '';
-    const time = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    let text = `🎯 **DAILY BEST BETS — ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} (${time})**\n\n`;
+    const time = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+    let text = `🎯 **DAILY BEST BETS — ${new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' })} (${time})**\n\n`;
 
     if (data.topPicks.length > 0) {
       text += `🏆 **TOP 5 BY CAPPER AGREEMENT**\n`;

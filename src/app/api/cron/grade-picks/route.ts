@@ -446,7 +446,7 @@ export async function GET(request: Request) {
         const totalL = record?.losses || 0;
         const bankroll = 1000 + (totalW * 9.09) - (totalL * 10);
         const lifetimeWinPct = record?.win_pct || 0;
-        const msg = `## 📊 AI Pick Grading — ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}\n` +
+        const msg = `## 📊 AI Pick Grading — ${new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' })}\n` +
           `**Today:** ${aiWins}W - ${aiLosses}L | **Lifetime:** ${totalW}W - ${totalL}L (${lifetimeWinPct}%)\n` +
           `**Bankroll:** $${bankroll.toFixed(2)}\n` +
           `*$10 flat bets from $1,000 start*`;

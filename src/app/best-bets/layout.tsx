@@ -1,39 +1,39 @@
 import { Metadata } from 'next';
+import { formatLongDateET } from '@/lib/utils/date';
 
 export const dynamic = 'force-dynamic';
 
-const currentDate = new Date().toLocaleDateString('en-US', {
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-});
-
-export const metadata: Metadata = {
-  title: `Ranked Consensus Picks Today (${currentDate}) | DailyAI`,
-  description: `Today's consensus picks ranked by how many expert cappers chose the same bet. NFL, NBA, MLB and NHL picks. No outcome is guaranteed.`,
-  keywords: [
-    'ranked consensus picks',
-    'consensus picks today',
-    'top consensus picks',
-    'capper agreement',
-    'NFL consensus picks',
-    'NBA consensus picks',
-    'betting picks ranked',
-  ],
-  openGraph: {
-    title: 'Ranked Consensus Picks Today',
-    description: 'Today\'s picks ranked by how many expert cappers chose the same bet.',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Ranked Consensus Picks Today | DailyAI Betting',
-    description: 'Today\'s picks ranked by how many expert cappers chose the same bet.',
-  },
-  alternates: {
-    canonical: 'https://dailyaibetting.com/best-bets',
-  },
-};
+// The date is computed per render in Eastern time, not once at module load (it froze at the
+// process-start date: "Today (November 30)" was still shown on Dec 2).
+export async function generateMetadata(): Promise<Metadata> {
+  const currentDate = formatLongDateET();
+  return {
+    title: `Ranked Consensus Picks Today (${currentDate}) | DailyAI`,
+    description: `Today's consensus picks ranked by how many expert cappers chose the same bet. NFL, NBA, MLB and NHL picks. No outcome is guaranteed.`,
+    keywords: [
+      'ranked consensus picks',
+      'consensus picks today',
+      'top consensus picks',
+      'capper agreement',
+      'NFL consensus picks',
+      'NBA consensus picks',
+      'betting picks ranked',
+    ],
+    openGraph: {
+      title: 'Ranked Consensus Picks Today',
+      description: 'Today\'s picks ranked by how many expert cappers chose the same bet.',
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: 'Ranked Consensus Picks Today | DailyAI Betting',
+      description: 'Today\'s picks ranked by how many expert cappers chose the same bet.',
+    },
+    alternates: {
+      canonical: 'https://dailyaibetting.com/best-bets',
+    },
+  };
+}
 
 const jsonLd = {
   '@context': 'https://schema.org',

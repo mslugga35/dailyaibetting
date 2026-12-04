@@ -1,37 +1,40 @@
 import { Metadata } from 'next';
+import { formatLongDateET } from '@/lib/utils/date';
 
-const currentDate = new Date().toLocaleDateString('en-US', {
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-});
+// Refresh at most every 5 minutes so the dated title never goes stale (HIOP 2026-12-02).
+export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: `Best Parlay Picks Today (${currentDate}) - High Confidence Legs | DailyAI`,
-  description: `Build winning parlays with our highest-confidence picks. Each leg features consensus from 3+ expert cappers. NFL, NBA, MLB, NHL parlay picks daily.`,
-  keywords: [
-    'parlay picks',
-    'parlay picks today',
-    'best parlay bets',
-    'parlay of the day',
-    'free parlay picks',
-    'NFL parlay',
-    'NBA parlay',
-    'MLB parlay',
-    'parlay betting',
-    'same game parlay',
-    'parlay builder',
-    'expert parlay picks',
-  ],
-  openGraph: {
-    title: 'Best Parlay Picks Today - High Confidence Legs',
-    description: 'Build winning parlays with consensus picks from 3+ expert cappers.',
-    type: 'website',
-  },
-  alternates: {
-    canonical: 'https://dailyaibetting.com/parlay-picks',
-  },
-};
+// The date is computed per render in Eastern time, not once at module load (it froze at the
+// process-start date: "Today (November 30)" was still shown on Dec 2).
+export async function generateMetadata(): Promise<Metadata> {
+  const currentDate = formatLongDateET();
+  return {
+    title: `Best Parlay Picks Today (${currentDate}) - High Confidence Legs | DailyAI`,
+    description: `Build winning parlays with our highest-confidence picks. Each leg features consensus from 3+ expert cappers. NFL, NBA, MLB, NHL parlay picks daily.`,
+    keywords: [
+      'parlay picks',
+      'parlay picks today',
+      'best parlay bets',
+      'parlay of the day',
+      'free parlay picks',
+      'NFL parlay',
+      'NBA parlay',
+      'MLB parlay',
+      'parlay betting',
+      'same game parlay',
+      'parlay builder',
+      'expert parlay picks',
+    ],
+    openGraph: {
+      title: 'Best Parlay Picks Today - High Confidence Legs',
+      description: 'Build winning parlays with consensus picks from 3+ expert cappers.',
+      type: 'website',
+    },
+    alternates: {
+      canonical: 'https://dailyaibetting.com/parlay-picks',
+    },
+  };
+}
 
 const jsonLd = {
   '@context': 'https://schema.org',

@@ -1,42 +1,45 @@
 import { Metadata } from 'next';
+import { formatLongDateET } from '@/lib/utils/date';
 
-const currentDate = new Date().toLocaleDateString('en-US', {
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-});
+// Refresh at most every 5 minutes so the dated title never goes stale (HIOP 2026-12-02).
+export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: `Free Sports Picks Today (${currentDate}) - Expert Consensus | DailyAI`,
-  description: `Get today's best free sports picks from our consensus of professional cappers. NFL, NBA, MLB, NHL, and college sports. Fire picks where 3+ experts agree.`,
-  keywords: [
-    'free sports picks',
-    'free picks today',
-    'sports betting picks',
-    'expert picks',
-    'consensus picks',
-    'free NFL picks',
-    'free NBA picks',
-    'free MLB picks',
-    'free NHL picks',
-    'best free picks',
-    'sports predictions',
-    'betting predictions',
-  ],
-  openGraph: {
-    title: 'Free Sports Picks Today - Expert Consensus',
-    description: 'Consensus picks from professional cappers. NFL, NBA, MLB, NHL, and college sports.',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Free Sports Picks Today | DailyAI Betting',
-    description: 'Free expert picks across NFL, NBA, MLB, NHL, and college sports. No signup needed.',
-  },
-  alternates: {
-    canonical: 'https://dailyaibetting.com/free-sports-picks',
-  },
-};
+// The date is computed per render in Eastern time, not once at module load (it froze at the
+// process-start date: "Today (November 30)" was still shown on Dec 2).
+export async function generateMetadata(): Promise<Metadata> {
+  const currentDate = formatLongDateET();
+  return {
+    title: `Free Sports Picks Today (${currentDate}) - Expert Consensus | DailyAI`,
+    description: `Get today's best free sports picks from our consensus of professional cappers. NFL, NBA, MLB, NHL, and college sports. Fire picks where 3+ experts agree.`,
+    keywords: [
+      'free sports picks',
+      'free picks today',
+      'sports betting picks',
+      'expert picks',
+      'consensus picks',
+      'free NFL picks',
+      'free NBA picks',
+      'free MLB picks',
+      'free NHL picks',
+      'best free picks',
+      'sports predictions',
+      'betting predictions',
+    ],
+    openGraph: {
+      title: 'Free Sports Picks Today - Expert Consensus',
+      description: 'Consensus picks from professional cappers. NFL, NBA, MLB, NHL, and college sports.',
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: 'Free Sports Picks Today | DailyAI Betting',
+      description: 'Free expert picks across NFL, NBA, MLB, NHL, and college sports. No signup needed.',
+    },
+    alternates: {
+      canonical: 'https://dailyaibetting.com/free-sports-picks',
+    },
+  };
+}
 
 const jsonLd = {
   '@context': 'https://schema.org',

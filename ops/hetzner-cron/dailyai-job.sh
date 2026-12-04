@@ -27,6 +27,7 @@ LOCK_DIR="${DAILYAI_LOCK_DIR:-/run/lock}"
 PAID_FLAG="${DAILYAI_PAID_FLAG:-/etc/dailyai-cron/paid-jobs.enabled}"
 ALERT_ENV="${DAILYAI_ALERT_ENV:-/root/.hermes/.env}"
 TELEGRAM_API="${DAILYAI_TELEGRAM_API:-https://api.telegram.org}"
+RECAP_FINAL_HOUR_ET="${DAILYAI_RECAP_FINAL_HOUR_ET:-18}"   # = highest hour in dailyai-blog-recap.timer (a test pins it)
 
 case "$JOB" in
   grade-picks)  ROUTE=/api/cron/grade-picks;         PAID=0; TIMEOUT=170 ;;
@@ -65,11 +66,14 @@ alert() {
     log "alert channel not configured ($ALERT_ENV): logged only"
     return 0
   fi
-  printf 'url = "%s/bot%s/sendMessage"\n' "$TELEGRAM_API" "$token" \
-    | curl -sS -o /dev/null --max-time 10 -K - \
+  # -f: an HTTP error from Telegram counts as not delivered. Returns 1 then (callers may retry).
+  if ! printf 'url = "%s/bot%s/sendMessage"\n' "$TELEGRAM_API" "$token" \
+    | curl -sS -f -o /dev/null --max-time 10 -K - \
         --data-urlencode "chat_id=$chat" \
-        --data-urlencode "text=DailyAI cron [$JOB]: $1" \
-    || log "alert delivery failed"
+        --data-urlencode "text=DailyAI cron [$JOB]: $1"; then
+    log "alert delivery failed"
+    return 1
+  fi
 }
 
 # One run of a job at a time: a slow run is never overlapped by the next timer or a manual run.
@@ -114,6 +118,21 @@ except Exception:
 print(("true" if v else "false") if isinstance(v,bool) else v)' "$TMP" "$1"
 }
 
+# Owner thresholds (HIOP 2026-12-02): 50 / 75 / 90 / 100 % of the cap, once per UTC month each,
+# only the highest one crossed. $1 = percent used, $2 = dollars used. A "?" percent does nothing.
+budget_thresholds() {
+  local t
+  for t in 100 90 75 50; do
+    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$1" "$t" 2>/dev/null; then
+      if [ ! -f "$STATE_DIR/budget-alert-$MONTH_UTC-$t" ]; then
+        touch "$STATE_DIR/budget-alert-$MONTH_UTC-$t"
+        alert "AI (Claude API) spend passed ${t}%: ${1}% of the \$${BUDGET} monthly cap (\$${2} used, UTC month $MONTH_UTC)"
+      fi
+      break
+    fi
+  done
+}
+
 if [ "$PAID" = 1 ]; then
   call /api/cron/openrouter-budget 30
   ALLOWED="$(jget allowed)"
@@ -124,22 +143,37 @@ if [ "$PAID" = 1 ]; then
     alert "budget check refused (HTTP $CODE, ${PCT}% of \$${BUDGET} used): paid job NOT run. $(jget error | head -c 200)"
     exit 1
   fi
-  for t in 80 50; do
-    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$PCT" "$t" 2>/dev/null; then
-      if [ ! -f "$STATE_DIR/budget-alert-$MONTH_UTC-$t" ]; then
-        touch "$STATE_DIR/budget-alert-$MONTH_UTC-$t"
-        alert "AI (Claude API) spend is ${PCT}% of the \$${BUDGET} monthly cap (\$${USED} used, UTC month $MONTH_UTC)"
-      fi
-      break
-    fi
-  done
+  budget_thresholds "$PCT" "$USED"
 fi
+
+# Per-job AI cost (HIOP 2026-12-02): month spend after the run minus before it. Paid jobs share one
+# lock, so the difference belongs to this run. Appends to $STATE_DIR/ai-cost.csv
+# (utc_time,job,cost_usd,month_total_usd,cap_usd,route_http). The re-read runs in a subshell with its
+# own temp file, so the route's body ($TMP) and CODE are never touched; any failure there only
+# yields "?" values. route_http 000 = the client timed out, so spend may land in the next row.
+# The thresholds are checked again on the post-run total: that is the only place 100% can show,
+# because the app refuses every call once spend reaches the cap.
+record_cost() {
+  local after cost pct
+  after="$( TMP="$(mktemp)" || exit 0; call /api/cron/openrouter-budget 30; [ "$CODE" = 200 ] && jget usedMonthUsd || echo '?'; rm -f -- "$TMP" )"
+  [ -n "$after" ] || after='?'
+  cost="$(python3 -c 'import sys
+try: print("%.4f" % max(0.0, float(sys.argv[2]) - float(sys.argv[1])))
+except Exception: print("?")' "$USED" "$after")"
+  pct="$(python3 -c 'import sys
+try: print(round(float(sys.argv[1]) / float(sys.argv[2]) * 100, 1))
+except Exception: print("?")' "$after" "$BUDGET")"
+  log "AI cost this run: \$$cost (UTC month total \$$after of \$$BUDGET cap)"
+  printf '%s,%s,%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "$JOB" "$cost" "$after" "$BUDGET" "$CODE" >> "$STATE_DIR/ai-cost.csv"
+  budget_thresholds "$pct" "$after"
+}
 
 START="$(date +%s)"
 call "$ROUTE" "$TIMEOUT"
 DUR=$(( $(date +%s) - START ))
 BODY="$(head -c 600 "$TMP" | tr '\r\n' '  ' | sed -E 's/Bearer [^ "]+/Bearer [REDACTED]/g')"
 SUCCESS="$(jget success)"
+if [ "$PAID" = 1 ]; then record_cost; fi
 
 if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   log "OK (HTTP 200, ${DUR}s): $BODY"
@@ -147,8 +181,20 @@ if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"; fi
   exit 0
 fi
-if [ "$JOB" = blog-recap ] && [ "$CODE" = 404 ]; then
+# Only the route's own "no picks yet" answer is quiet. Any other 404 (a missing route after a bad
+# deploy answers with an HTML page) falls through to the FAILED alert below.
+if [ "$JOB" = blog-recap ] && [ "$CODE" = 404 ] && [[ "$(jget error)" == "No consensus picks"* ]]; then
   log "no consensus picks yet: nothing to write (HTTP 404, ${DUR}s)"
+  # The timer retries until 18:40 ET. If the last try still has nothing, say so once:
+  # a day without a recap is never silent (11-25 and 11-27 were). Stamped only once delivered.
+  HOUR_ET="$(TZ=America/New_York date +%-H)"
+  if [ "$HOUR_ET" -ge "$RECAP_FINAL_HOUR_ET" ] \
+     && [ "$(cat "$STATE_DIR/blog-recap.no-picks-notice" 2>/dev/null)" != "$TODAY_ET" ]; then
+    MSG="no recap for $TODAY_ET: no fire consensus (3+ cappers) by the last try. Nothing failed."
+    if alert "$MSG" || { sleep "${DAILYAI_ALERT_RETRY_S:-30}"; alert "$MSG"; }; then
+      printf '%s\n' "$TODAY_ET" > "$STATE_DIR/blog-recap.no-picks-notice"
+    fi
+  fi
   exit 0
 fi
 alert "FAILED (HTTP $CODE, ${DUR}s): $(printf '%s' "$BODY" | head -c 300)"

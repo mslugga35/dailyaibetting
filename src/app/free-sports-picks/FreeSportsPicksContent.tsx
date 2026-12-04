@@ -17,7 +17,7 @@ export function FreeSportsPicksContent({ initialData }: { initialData: unknown }
     sportCounts[p.sport] = (sportCounts[p.sport] || 0) + 1;
   });
 
-  const today = new Date().toLocaleDateString('en-US', {
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York',
     weekday: 'long',
     month: 'long',
     day: 'numeric',

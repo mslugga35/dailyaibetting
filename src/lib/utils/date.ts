@@ -77,3 +77,17 @@ export function windowStartET(days: number): string {
   const [y, m, d] = getTodayET().split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d - (Math.max(1, days) - 1))).toISOString().slice(0, 10);
 }
+
+/**
+ * Long US date in Eastern time, e.g. "December 2, 2026" (or "Wednesday, December 2, 2026").
+ * Use this for every "Today" label: the server and the browser then agree on the day.
+ */
+export function formatLongDateET(date: Date = new Date(), withWeekday = false): string {
+  return date.toLocaleDateString('en-US', {
+    timeZone: 'America/New_York',
+    ...(withWeekday ? { weekday: 'long' } : {}),
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
