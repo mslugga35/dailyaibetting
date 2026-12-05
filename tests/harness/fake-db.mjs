@@ -43,6 +43,10 @@ export class FakeDb {
       columns: ['id', 'pick_date', 'sport', 'bet', 'bet_type', 'team', 'opponent', 'line', 'capper_count', 'is_fire',
         'rank_position', 'result', 'final_score', 'graded_at', 'graded_by', 'dedup_key', 'created_at', 'updated_at'],
     });
+    // Live Supabase A schema read 2026-12-03 (PostgREST OpenAPI). Shared with other sites; it has NO `site` column.
+    this.defineTable('contact_messages', {
+      columns: ['id', 'name', 'email', 'reason', 'message', 'status', 'created_at', 'responded_at', 'notes'],
+    });
   }
 
   defineTable(name, schema) {
@@ -127,6 +131,14 @@ export class FakeDb {
   validate(table, row) {
     const s = this.schemas.get(table);
     if (!s) return null;
+    // PostgREST rejects a write naming a column the table does not have (PGRST204). Only enforced for tables
+    // whose real column list is declared here, so a typo'd column fails in tests the way it fails in production.
+    if (s.columns) {
+      const unknown = Object.keys(row).find((c) => !s.columns.includes(c));
+      if (unknown) {
+        return { code: 'PGRST204', message: `Could not find the '${unknown}' column of '${table}' in the schema cache` };
+      }
+    }
     for (const [col, allowed] of Object.entries(s.check)) {
       if (row[col] !== undefined && row[col] !== null && !allowed.includes(row[col])) {
         return { code: '23514', message: `new row for relation "${table}" violates check constraint "${table}_${col}_check"` };
