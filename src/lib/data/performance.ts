@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { windowStartET } from '@/lib/utils/date';
 import { recordTable, cleanRecordRows } from '@/lib/data/record-source';
 
@@ -56,7 +57,7 @@ function serviceClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
-  return createClient(url, key);
+  return createClient(url, key, { auth: SERVER_AUTH });
 }
 
 /** "Last N days" = N ET calendar dates including today (pick_date is an ET date). */
