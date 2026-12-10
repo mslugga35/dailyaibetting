@@ -1,0 +1,61 @@
+name: CI
+
+# Owner rule 2026-12-10 (v86 #12): a green check must mean the relevant tests actually RAN.
+# Each job fails if its suite fails, AND if fewer tests executed than the floor below (a skipped,
+# emptied or unreachable suite must not pass). Raise a floor when tests are added; never lower it silently.
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MIN_TESTS: 644
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Test harness (with executed-count floor)
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee harness.log
+          line=$(grep -E '^files [0-9]+ \| tests [0-9]+ \| pass [0-9]+ \| fail [0-9]+' harness.log | tail -1)
+          echo "summary: $line"
+          pass=$(echo "$line" | sed -E 's/.*\| pass ([0-9]+) .*/\1/')
+          skipped=$(echo "$line" | sed -E 's/.*\| skipped ([0-9]+) .*/\1/')
+          [ -n "$pass" ] || { echo "::error::no harness summary line: tests did not run"; exit 1; }
+          [ "$pass" -ge "$MIN_TESTS" ] || { echo "::error::only $pass tests passed (floor $MIN_TESTS)"; exit 1; }
+          [ "$skipped" = 0 ] || { echo "::error::$skipped tests skipped"; exit 1; }
+
+  scheduler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MIN_TESTS: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hetzner scheduler tests (real dailyai-job.sh vs mock app + Telegram)
+        run: |
+          set -o pipefail
+          bash ops/hetzner-cron/test/run-tests.sh 2>&1 | tee sched.log
+          line=$(grep -E '^scheduler validation: [0-9]+ passed, [0-9]+ failed' sched.log | tail -1)
+          echo "summary: $line"
+          passed=$(echo "$line" | sed -E 's/^scheduler validation: ([0-9]+) passed.*/\1/')
+          [ -n "$passed" ] || { echo "::error::no scheduler summary line: tests did not run"; exit 1; }
+          [ "$passed" -ge "$MIN_TESTS" ] || { echo "::error::only $passed scheduler checks passed (floor $MIN_TESTS)"; exit 1; }
