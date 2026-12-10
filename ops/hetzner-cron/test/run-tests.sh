@@ -243,7 +243,8 @@ check "no alert channel: still fails + logs, no crash" bash -c "[ $rc = 1 ] && g
 
 echo "== schedules (America/New_York, across DST)"
 next_utc() { # $1 OnCalendar, $2 base time (UTC) -> next elapse in UTC
-  systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
+  # A non-UTC local zone makes systemd print the "(in UTC)" line; on a UTC host (CI runners) it is omitted.
+  TZ=America/New_York systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
 }
 for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
   IFS='|' read -r job t winter summer <<< "$spec"
@@ -263,7 +264,9 @@ echo "== unit files (systemd-analyze verify)"
 mkdir -p "$T/units"
 sed "s#/usr/local/lib/dailyai-cron/dailyai-job.sh#$JOBSH#" "$SRC/dailyai-cron@.service" > "$T/units/dailyai-cron@.service"; chmod 644 "$T/units/dailyai-cron@.service"
 for f in "$SRC"/dailyai-*.timer; do install -m 644 "$f" "$T/units/"; done
-out="$(cd "$T/units" && SYSTEMD_UNIT_PATH="$T/units:" systemd-analyze verify --man=no ./*.timer 'dailyai-cron@grade-picks.service' 2>&1)"
+# Only our units' findings count: verify also lints the host's own units (e.g. CI runner warnings about
+# walinuxagent/xfs_scrub), which say nothing about these files. Every finding about ours names a dailyai unit.
+out="$(cd "$T/units" && SYSTEMD_UNIT_PATH="$T/units:" systemd-analyze verify --man=no ./*.timer 'dailyai-cron@grade-picks.service' 2>&1 | grep -i 'dailyai' || true)"
 check "systemd-analyze verify: no errors [${out:-clean}]" [ -z "$out" ]
 
 echo "== install / uninstall (scratch root, fake systemctl)"
