@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DailyAI scheduled job runner (Hetzner). One invocation = one job; systemd timers call it.
 #
-#   dailyai-job.sh <grade-picks|ai-picks|daily-report|blog-recap> [--force]
+#   dailyai-job.sh <grade-picks|ai-picks|daily-report|blog-recap|delivery-check> [--force]
 #
 # Guarantees
 #   - auth:      CRON_SECRET is read from the app's .env.local and sent as a Bearer
@@ -34,7 +34,8 @@ case "$JOB" in
   ai-picks)     ROUTE=/api/cron/ai-picks;            PAID=1; TIMEOUT=360 ;;  # model <= 240 s
   daily-report) ROUTE=/api/cron/daily-ai-picks;      PAID=1; TIMEOUT=420 ;;  # data ~60-120 s + model <= 240 s
   blog-recap)   ROUTE=/api/cron/generate-blog-recap; PAID=0; TIMEOUT=170 ;;  # data template, no model (2026-11-24)
-  *) echo "usage: $0 <grade-picks|ai-picks|daily-report|blog-recap> [--force]" >&2; exit 64 ;;
+  delivery-check) ROUTE=/api/daily-bets;             PAID=0; TIMEOUT=60 ;;   # read-only, what a Pro customer sees
+  *) echo "usage: $0 <grade-picks|ai-picks|daily-report|blog-recap|delivery-check> [--force]" >&2; exit 64 ;;
 esac
 if [ -n "$FORCE" ] && [ "$FORCE" != "--force" ]; then echo "unknown option: $FORCE" >&2; exit 64; fi
 TIMEOUT="${DAILYAI_TIMEOUT:-$TIMEOUT}"
@@ -168,6 +169,18 @@ except Exception: print("?")' "$after" "$BUDGET")"
   budget_thresholds "$pct" "$after"
 }
 
+if [ "$JOB" = delivery-check ]; then
+  # After downtime systemd starts every missed timer at once (Persistent=true). A late start waits a little, then
+  # for the shared paid-job lock, so it never checks a day whose 10:00 jobs are still catching up (review sqbmyg).
+  NOW_MIN_ET=$(( 10#$(TZ=America/New_York date +%H) * 60 + 10#$(TZ=America/New_York date +%M) ))
+  if [ "$NOW_MIN_ET" -gt $(( 11 * 60 + 10 )) ]; then
+    log "late start (catch-up): settling ${DAILYAI_CHECK_SETTLE_S:-300}s, then waiting for paid jobs"
+    sleep "${DAILYAI_CHECK_SETTLE_S:-300}"
+  fi
+  exec 8>"$LOCK_DIR/dailyai-cron-paid.lock"
+  if flock -w "${DAILYAI_CHECK_LOCK_WAIT_S:-900}" 8; then flock -u 8; else log "paid jobs still running after the wait: checking anyway"; fi
+fi
+
 START="$(date +%s)"
 call "$ROUTE" "$TIMEOUT"
 DUR=$(( $(date +%s) - START ))
@@ -175,10 +188,78 @@ BODY="$(head -c 600 "$TMP" | tr '\r\n' '  ' | sed -E 's/Bearer [^ "]+/Bearer [RE
 SUCCESS="$(jget success)"
 if [ "$PAID" = 1 ]; then record_cost; fi
 
+# Same-day alarm for a silent stop on either channel (owner 2026-12-02). It looks at what was
+# DELIVERED today, so it also catches what the jobs cannot report: a disabled timer, a missing
+# paid flag, a skipped run, or a Discord post that was refused.
+# Jobs that reported "skipped" today (no slate / offseason) and never succeeded later are not expected to deliver.
+skipped_today() {
+  local j out=""
+  for j in daily-report ai-picks; do
+    if [ "$(cat "$STATE_DIR/$j.skipped" 2>/dev/null)" = "$TODAY_ET" ] \
+       && [ "$(cat "$STATE_DIR/$j.last-success" 2>/dev/null)" != "$TODAY_ET" ]; then out="${out:+$out,}$j"; fi
+  done
+  printf '%s' "$out"
+}
+# What is missing today, with the cause when we know it. Reads $TMP (the /api/daily-bets body).
+delivery_missing() {
+  local skip="$1" m j label st
+  m="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+skip=set(x for x in sys.argv[2].split(",") if x)
+deg=set(d.get("degraded") or [])
+out=[]
+for job, field, label in (("daily-report","aiReport","daily report"),("ai-picks","botPicks","AI picks")):
+    if job in skip: continue
+    if field in deg: out.append(label+" on the site UNKNOWN (database read failed)")
+    elif not d.get(field): out.append(label+" on the site")
+print(", ".join(out))' "$TMP" "$skip")" || m="site check unreadable"
+  for j in daily-report ai-picks; do
+    case ",$skip," in *",$j,"*) continue ;; esac
+    [ "$(cat "$STATE_DIR/$j.discord-ok" 2>/dev/null)" = "$TODAY_ET" ] && continue
+    label="AI picks"; [ "$j" = daily-report ] && label="daily report"
+    st="$(cat "$STATE_DIR/$j.discord-state" 2>/dev/null)"
+    case "$st" in
+      "$TODAY_ET not_configured") m="${m:+$m, }$label on Discord (webhook not configured)" ;;
+      "$TODAY_ET failed")         m="${m:+$m, }$label on Discord (Discord refused the post)" ;;
+      *)                          m="${m:+$m, }$label on Discord (job did not post today)" ;;
+    esac
+  done
+  printf '%s' "$m"
+}
+
+if [ "$JOB" = delivery-check ] && [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
+  SKIP="$(skipped_today)"
+  MISSING="$(delivery_missing "$SKIP")"
+  if [ -n "$MISSING" ]; then
+    # One re-check before alarming (review sqbmyg): a database blip or a job finishing late must not page anyone.
+    log "first check: $MISSING; re-checking in ${DAILYAI_RECHECK_S:-120}s"
+    sleep "${DAILYAI_RECHECK_S:-120}"
+    call "$ROUTE" "$TIMEOUT"
+    if [ "$CODE" = 200 ] && [ "$(jget success)" = true ]; then
+      SKIP="$(skipped_today)"; MISSING="$(delivery_missing "$SKIP")"
+    else
+      MISSING="site check failed on re-check (HTTP $CODE)"
+    fi
+  fi
+  [ -n "$SKIP" ] && log "skipped today, not expected: $SKIP"
+  if [ -z "$MISSING" ]; then log "OK: site and Discord delivered for $TODAY_ET"; exit 0; fi
+  MSG="NOT DELIVERED for $TODAY_ET: $MISSING"
+  alert "$MSG" || { sleep "${DAILYAI_ALERT_RETRY_S:-30}"; alert "$MSG"; }
+  exit 1
+fi
+
 if [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; then
   log "OK (HTTP 200, ${DUR}s): $BODY"
   # A skipped run (e.g. no expert picks yet) made no paid call: leave the day open for a manual retry.
-  if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"; fi
+  if [ "$PAID" = 1 ] && [ "$(jget skipped)" != true ]; then
+    printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.last-success"
+    # Read by delivery-check. A refused Discord post is not retried: that would pay for the model again.
+    if [ "$(jget discord)" = posted ]; then printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.discord-ok"; fi
+    printf '%s %s\n' "$TODAY_ET" "$(jget discord)" > "$STATE_DIR/$JOB.discord-state"
+  elif [ "$PAID" = 1 ]; then
+    # No slate / nothing to do today: delivery-check does not expect this job unless a later run succeeds.
+    printf '%s\n' "$TODAY_ET" > "$STATE_DIR/$JOB.skipped"
+  fi
   exit 0
 fi
 # Only the route's own "no picks yet" answer is quiet. Any other 404 (a missing route after a bad

@@ -30,7 +30,8 @@ for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break
 export DAILYAI_ENV_FILE="$T/app.env" DAILYAI_BASE_URL="http://127.0.0.1:$PORT" \
   DAILYAI_STATE_DIR="$T/state" DAILYAI_LOG_DIR="$T/log" DAILYAI_LOCK_DIR="$T/lock" \
   DAILYAI_PAID_FLAG="$T/paid.enabled" DAILYAI_ALERT_ENV="$T/alert.env" \
-  DAILYAI_TELEGRAM_API="http://127.0.0.1:$PORT"
+  DAILYAI_TELEGRAM_API="http://127.0.0.1:$PORT" \
+  DAILYAI_RECHECK_S=0 DAILYAI_CHECK_SETTLE_S=0 DAILYAI_CHECK_LOCK_WAIT_S=1
 
 reset() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/__reset"; : > "$T/req.jsonl"; rm -rf -- "${T:?}/state" "${T:?}/log"; rm -f -- "$T/paid.enabled"; echo "${1:-{\}}" > "$T/config.json"; }
 count() { python3 -c 'import json,sys; print(sum(1 for l in open(sys.argv[1]) if json.loads(l)["path"]==sys.argv[2]))' "$T/req.jsonl" "$1"; }
@@ -169,6 +170,62 @@ check "blog-recap runs without the paid flag"      [ "$(run blog-recap)" = 0 ]
 check "... route called once"                      [ "$(count /api/cron/generate-blog-recap)" = 1 ]
 check "... no AI budget check"                     [ "$(count /api/cron/openrouter-budget)" = 0 ]
 
+echo "== delivery-check (site + Discord)"
+TODAY="$(TZ=America/New_York date +%F)"
+FULL='"/api/daily-bets": {"status":200,"body":{"success":true,"aiReport":"text","botPicks":[{"team":"X"}]}}'
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "both channels delivered: exits 0"          [ "$(run delivery-check)" = 0 ]
+check "... no alert"                              [ "$(alerts)" = 0 ]
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"failed\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "refused Discord post: exits 1"             [ "$(run delivery-check)" = 1 ]
+check "... one alert"                             [ "$(alerts)" = 1 ]
+check "... naming only that channel, with the cause" grep -q "ALERT: NOT DELIVERED for $TODAY: AI picks on Discord (Discord refused the post)\$" "$T/log/delivery-check.log"
+check "... after one re-check (two site reads)"      [ "$(count /api/daily-bets)" = 2 ]
+check "... the paid job is not re-run"            [ "$(run ai-picks)$(count /api/cron/ai-picks)" = 01 ]
+reset '{"/api/daily-bets": {"status":200,"body":{"success":true,"aiReport":null,"botPicks":[]}}}'
+check "paid flag missing (silent skip) still pages" [ "$(run ai-picks)$(run delivery-check)" = 01 ]
+check "... names all four missing deliveries"     grep -q 'daily report on the site, AI picks on the site, daily report on Discord (job did not post today), AI picks on Discord (job did not post today)' "$T/log/delivery-check.log"
+reset "{$FULL}"; mkdir -p "$T/state"
+echo 2020-01-01 > "$T/state/ai-picks.discord-ok"; echo "$TODAY" > "$T/state/daily-report.discord-ok"
+check "an old Discord stamp does not count"       [ "$(run delivery-check)" = 1 ]
+reset '{"/api/daily-bets": {"status":500,"body":{"success":false}}}'
+check "site API down: exits 1 and alerts"         [ "$(run delivery-check)$(alerts)" = 11 ]
+
+echo "== delivery-check round 1 (review sqbmyg)"
+POSTED="\"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}"
+# MAJOR 1: a database read error is reported as UNKNOWN, not as "not on the site".
+reset "{$BUDGET_OK, $POSTED, \"/api/daily-bets\": {\"status\":200,\"body\":{\"success\":true,\"aiReport\":null,\"botPicks\":[],\"degraded\":[\"aiReport\",\"botPicks\"]}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "db read error twice: exits 1"                [ "$(run delivery-check)" = 1 ]
+check "... diagnosis says UNKNOWN (database read failed)" grep -q 'daily report on the site UNKNOWN (database read failed), AI picks on the site UNKNOWN (database read failed)$' "$T/log/delivery-check.log"
+# MAJOR 1: a blip that clears on the re-check pages nobody.
+reset "{$BUDGET_OK, $POSTED, \"/api/daily-bets\": {\"seq\": [{\"status\":200,\"body\":{\"success\":true,\"aiReport\":null,\"botPicks\":[],\"degraded\":[\"aiReport\"]}}, {\"status\":200,\"body\":{\"success\":true,\"aiReport\":\"text\",\"botPicks\":[{\"team\":\"X\"}],\"degraded\":[]}}]}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "blip cleared on re-check: exits 0"           [ "$(run delivery-check)" = 0 ]
+check "... no alert"                                [ "$(alerts)" = 0 ]
+check "... the first miss is logged"                grep -q 'first check: .*re-checking' "$T/log/delivery-check.log"
+# MODERATE: a job that reported "skipped" (no slate) is not expected.
+reset "{$BUDGET_OK, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"skipped\":true}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}, \"/api/daily-bets\": {\"status\":200,\"body\":{\"success\":true,\"aiReport\":\"text\",\"botPicks\":[]}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "skipped ai-picks stamps .skipped"            [ "$(cat "$T/state/ai-picks.skipped")" = "$TODAY" ]
+check "no-slate day: exits 0, no alert"             [ "$(run delivery-check)$(alerts)" = 00 ]
+check "... and says what was not expected"          grep -q 'skipped today, not expected: ai-picks' "$T/log/delivery-check.log"
+# A later successful run the same day makes the job expected again.
+echo "$TODAY" > "$T/state/ai-picks.last-success"
+check "skipped then succeeded: expected again (exits 1)" [ "$(run delivery-check)" = 1 ]
+# Discord webhook missing is named as such.
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"not_configured\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "webhook not configured: exits 1 with that cause" bash -c "[ \"\$(bash '$JOBSH' delivery-check >/dev/null 2>&1; echo \$?)\" = 1 ] && grep -q 'AI picks on Discord (webhook not configured)' '$T/log/delivery-check.log'"
+# MODERATE: a catch-up start waits for the paid-job lock instead of checking mid-run.
+reset "{$FULL}"; mkdir -p "$T/state" "$T/lock"; echo "$TODAY" > "$T/state/ai-picks.discord-ok"; echo "$TODAY" > "$T/state/daily-report.discord-ok"
+( exec 8>"$T/lock/dailyai-cron-paid.lock"; flock 8; sleep 2 ) & HOLD=$!
+sleep 0.3
+S0=$(date +%s); rc="$(DAILYAI_CHECK_LOCK_WAIT_S=10 run delivery-check)"; S1=$(date +%s); wait "$HOLD"
+check "waits for a running paid job, then passes"   [ "$rc" = 0 ] && [ $(( S1 - S0 )) -ge 1 ]
+
 echo "== config errors"
 reset '{"/api/cron/grade-picks": {"status":200,"body":{"success":true}}}'
 DAILYAI_ENV_FILE="$T/missing.env" bash "$JOBSH" grade-picks > /dev/null 2>&1; rc=$?
@@ -186,9 +243,10 @@ check "no alert channel: still fails + logs, no crash" bash -c "[ $rc = 1 ] && g
 
 echo "== schedules (America/New_York, across DST)"
 next_utc() { # $1 OnCalendar, $2 base time (UTC) -> next elapse in UTC
-  systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
+  # A non-UTC local zone makes systemd print the "(in UTC)" line; on a UTC host (CI runners) it is omitted.
+  TZ=America/New_York systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
 }
-for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40"; do
+for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
   IFS='|' read -r job t winter summer <<< "$spec"
   oncal="$(sed -n 's/^OnCalendar=//p' "$SRC/dailyai-$job.timer")"
   check "$job timer is '*-*-* $t America/New_York'" [ "$oncal" = "*-*-* $t America/New_York" ]
@@ -206,7 +264,9 @@ echo "== unit files (systemd-analyze verify)"
 mkdir -p "$T/units"
 sed "s#/usr/local/lib/dailyai-cron/dailyai-job.sh#$JOBSH#" "$SRC/dailyai-cron@.service" > "$T/units/dailyai-cron@.service"; chmod 644 "$T/units/dailyai-cron@.service"
 for f in "$SRC"/dailyai-*.timer; do install -m 644 "$f" "$T/units/"; done
-out="$(cd "$T/units" && SYSTEMD_UNIT_PATH="$T/units:" systemd-analyze verify --man=no ./*.timer 'dailyai-cron@grade-picks.service' 2>&1)"
+# Only our units' findings count: verify also lints the host's own units (e.g. CI runner warnings about
+# walinuxagent/xfs_scrub), which say nothing about these files. Every finding about ours names a dailyai unit.
+out="$(cd "$T/units" && SYSTEMD_UNIT_PATH="$T/units:" systemd-analyze verify --man=no ./*.timer 'dailyai-cron@grade-picks.service' 2>&1 | grep -i 'dailyai' || true)"
 check "systemd-analyze verify: no errors [${out:-clean}]" [ -z "$out" ]
 
 echo "== install / uninstall (scratch root, fake systemctl)"
@@ -214,7 +274,7 @@ R="$T/root"; mkdir -p "$R"
 printf '#!/bin/sh\necho "$*" >> %s\n' "$T/systemctl.log" > "$T/systemctl"; chmod +x "$T/systemctl"
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/install.sh" grade-picks > /dev/null
 check "runner installed 0755"                     [ "$(stat -c %a "$R/usr/local/lib/dailyai-cron/dailyai-job.sh")" = 755 ]
-check "service + 4 timers installed"              [ "$(ls "$R/etc/systemd/system" | wc -l)" = 5 ]
+check "service + 5 timers installed"              [ "$(ls "$R/etc/systemd/system" | wc -l)" = 6 ]
 check "only grade-picks enabled"                  bash -c "[ \"\$(grep -c 'enable --now' '$T/systemctl.log')\" = 1 ] && grep -q 'enable --now dailyai-grade-picks.timer' '$T/systemctl.log'"
 check "paid flag NOT created by install"          [ ! -e "$R/etc/dailyai-cron/paid-jobs.enabled" ]
 check "install rejects an unknown job"            bash -c "! DAILYAI_ROOT='$R' SYSTEMCTL='$T/systemctl' bash '$SRC/install.sh' grade-picks bogus >/dev/null 2>&1"
@@ -222,7 +282,7 @@ mkdir -p "$R/var/log/dailyai-cron" && echo keep > "$R/var/log/dailyai-cron/grade
 touch "$R/etc/dailyai-cron/paid-jobs.enabled"
 : > "$T/systemctl.log"
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/uninstall.sh" > /dev/null
-check "uninstall disables all 4 timers"           [ "$(grep -c 'disable --now dailyai-' "$T/systemctl.log")" = 4 ]
+check "uninstall disables all 5 timers"           [ "$(grep -c 'disable --now dailyai-' "$T/systemctl.log")" = 5 ]
 check "uninstall removes units + runner + flag"   bash -c "[ -z \"\$(ls -A '$R/etc/systemd/system')\" ] && [ ! -e '$R/usr/local/lib/dailyai-cron' ] && [ ! -e '$R/etc/dailyai-cron' ]"
 check "uninstall keeps logs by default"           [ -f "$R/var/log/dailyai-cron/grade-picks.log" ]
 DAILYAI_ROOT="$R" SYSTEMCTL="$T/systemctl" bash "$SRC/uninstall.sh" --purge > /dev/null
