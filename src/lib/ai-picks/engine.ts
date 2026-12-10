@@ -348,15 +348,17 @@ export async function generateAIPicks(force = false): Promise<EngineResult> {
 /**
  * Fetch today's AI picks from DB (for display on the daily-bets page).
  */
-export async function getTodayAIPicks(): Promise<AIPick[]> {
+export async function getTodayAIPicks(opts: { throwOnError?: boolean } = {}): Promise<AIPick[]> {
   const supabase = await createServerSupabaseClient();
   const today = getTodayET();
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('ai_picks')
     .select('sport, team, opponent, bet_type, line, confidence, reasoning, data_sources, result')
     .eq('pick_date', today)
     .order('confidence', { ascending: false });
 
+  // Default stays lenient for display; callers that must tell "none" from "unreadable" ask to throw.
+  if (error && opts.throwOnError) throw new Error(`ai_picks read failed: ${error.code ?? 'unknown'}`);
   return (data || []) as AIPick[];
 }

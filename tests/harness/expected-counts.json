@@ -32,6 +32,7 @@
   "tests/data/bot-record.test.mjs": 1,
   "tests/data/capper-stats-excluded.test.mjs": 1,
   "tests/data/daily-ai-report-season.test.mjs": 13,
+  "tests/data/daily-bets-degraded.test.mjs": 4,
   "tests/data/discord-delivery.test.mjs": 4,
   "tests/data/grade-picks-cron.test.mjs": 4,
   "tests/data/grading.test.mjs": 12,

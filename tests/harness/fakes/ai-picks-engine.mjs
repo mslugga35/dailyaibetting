@@ -6,7 +6,9 @@ export async function generateAIPicks(force) {
   return { success: true, skipped: false, picks: [], fake: true };
 }
 
-export async function getTodayAIPicks() {
+export async function getTodayAIPicks(opts = {}) {
   harness().moduleCalls.push({ name: 'getTodayAIPicks', args: [] });
+  // Tests set harness().aiPicksReadError to simulate an unreadable ai_picks table (real code throws only on request).
+  if (harness().aiPicksReadError && opts.throwOnError) throw new Error('ai_picks read failed: simulated');
   return [];
 }

@@ -43,19 +43,24 @@ async function resolveEntitlement(request: Request): Promise<Entitlement> {
   }
 }
 
-async function fetchAiReport(): Promise<{ aiReport: string | null; aiReportGeneratedAt: string | null }> {
+// readError: the database could not be read, so "no report" is unknown rather than true. The page still renders;
+// the delivery check (ops/hetzner-cron) uses it to tell an outage from a missing report (review sqbmyg).
+async function fetchAiReport(): Promise<{ aiReport: string | null; aiReportGeneratedAt: string | null; readError: boolean }> {
   try {
     const supabase = await createServerSupabaseClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('daily_ai_report')
       .select('report_text, generated_at')
       .eq('report_date', getTodayET())
-      .single();
+      .maybeSingle();
+    if (error) return { aiReport: null, aiReportGeneratedAt: null, readError: true };
     if (data?.report_text) {
-      return { aiReport: data.report_text, aiReportGeneratedAt: data.generated_at };
+      return { aiReport: data.report_text, aiReportGeneratedAt: data.generated_at, readError: false };
     }
-  } catch { /* non-fatal — page works without AI report */ }
-  return { aiReport: null, aiReportGeneratedAt: null };
+    return { aiReport: null, aiReportGeneratedAt: null, readError: false };
+  } catch {
+    return { aiReport: null, aiReportGeneratedAt: null, readError: true }; // non-fatal: page works without it
+  }
 }
 
 // The ai_picks rows carry a `result` column that the AIPick type does not declare.
@@ -64,10 +69,10 @@ function readResult(pick: object): string {
   return typeof result === 'string' ? result : 'PENDING';
 }
 
-async function fetchBotData(): Promise<{ botPicks: BotPick[]; botRecord: BotRecord | null }> {
+async function fetchBotData(): Promise<{ botPicks: BotPick[]; botRecord: BotRecord | null; readError: boolean }> {
   try {
     const [aiPicks, supabase] = await Promise.all([
-      getTodayAIPicks(),
+      getTodayAIPicks({ throwOnError: true }),
       createServerSupabaseClient(),
     ]);
     const { data: overall } = await supabase
@@ -96,9 +101,9 @@ async function fetchBotData(): Promise<{ botPicks: BotPick[]; botRecord: BotReco
         }
       : null;
 
-    return { botPicks, botRecord };
+    return { botPicks, botRecord, readError: false };
   } catch {
-    return { botPicks: [], botRecord: null };
+    return { botPicks: [], botRecord: null, readError: true };
   }
 }
 
@@ -135,6 +140,11 @@ export async function GET(request: Request) {
     );
 
     const { aiReport, aiReportGeneratedAt } = aiReportResult;
+    // Names only (never error details): which sections could not be read this time.
+    const degraded = [
+      ...(aiReportResult.readError ? ['aiReport'] : []),
+      ...(botData.readError ? ['botPicks'] : []),
+    ];
 
     logger.info('Daily Bets API', `Today's picks: ${todaysPicks.length}, Consensus: ${formatted.filteredConsensus.length}, AI report: ${aiReport ? 'yes' : 'no'}`);
 
@@ -155,6 +165,7 @@ export async function GET(request: Request) {
         entitlement,
         isLimited: !isPro,
         freeTierLimit: DAILY_BETS_FREE_LIMIT,
+        degraded,
       },
       // The body depends on who is asking: never let a shared cache store it.
       { headers: { 'Cache-Control': 'private, no-store' } },
