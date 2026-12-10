@@ -4,7 +4,7 @@
  * a monthly cap enforced on the WORST-CASE cost of each call before it is sent; the real cost from
  * `usage` recorded after; credit exhaustion is a budget stop; never another provider.
  */
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,8 @@ function env(over = {}) {
   ai._setClientForTests(null);
   harness().fetchRoutes.set('https://api.anthropic.com/', async (url) => (url.startsWith(MSG_URL) ? reply() : new Response('nope', { status: 404 })));
 }
+// Each test gets its own temp ledger dir; remove it afterwards (they used to pile up in %TEMP%, ~11 per run).
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'dai-ai-ledger-'));
   ledger = join(dir, 'sub', 'ai-spend.json');
