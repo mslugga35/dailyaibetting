@@ -1,5 +1,5 @@
 [Unit]
-Description=DailyAI: check that today's picks and report reached the site and Discord (11:00 ET daily, free)
+Description=DailyAI: check that today's picks and report reached the site, and the report Discord (11:00 ET daily, free)
 
 [Timer]
 # After ai-picks (10:00) and daily-report (10:20) have had time to finish.

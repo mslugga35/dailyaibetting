@@ -177,18 +177,18 @@ reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"s
 touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
 check "both channels delivered: exits 0"          [ "$(run delivery-check)" = 0 ]
 check "... no alert"                              [ "$(alerts)" = 0 ]
-reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"failed\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"not_configured\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"failed\"}}}"
 touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
 check "refused Discord post: exits 1"             [ "$(run delivery-check)" = 1 ]
 check "... one alert"                             [ "$(alerts)" = 1 ]
-check "... naming only that channel, with the cause" grep -q "ALERT: NOT DELIVERED for $TODAY: AI picks on Discord (Discord refused the post)\$" "$T/log/delivery-check.log"
+check "... naming only that channel, with the cause" grep -q "ALERT: NOT DELIVERED for $TODAY: daily report on Discord (Discord refused the post)\$" "$T/log/delivery-check.log"
 check "... after one re-check (two site reads)"      [ "$(count /api/daily-bets)" = 2 ]
 check "... the paid job is not re-run"            [ "$(run ai-picks)$(count /api/cron/ai-picks)" = 01 ]
 reset '{"/api/daily-bets": {"status":200,"body":{"success":true,"aiReport":null,"botPicks":[]}}}'
 check "paid flag missing (silent skip) still pages" [ "$(run ai-picks)$(run delivery-check)" = 01 ]
-check "... names all four missing deliveries"     grep -q 'daily report on the site, AI picks on the site, daily report on Discord (job did not post today), AI picks on Discord (job did not post today)' "$T/log/delivery-check.log"
+check "... names all three missing deliveries"   grep -q 'daily report on the site, AI picks on the site, daily report on Discord (job did not post today)$' "$T/log/delivery-check.log"
 reset "{$FULL}"; mkdir -p "$T/state"
-echo 2020-01-01 > "$T/state/ai-picks.discord-ok"; echo "$TODAY" > "$T/state/daily-report.discord-ok"
+echo 2020-01-01 > "$T/state/daily-report.discord-ok"
 check "an old Discord stamp does not count"       [ "$(run delivery-check)" = 1 ]
 reset '{"/api/daily-bets": {"status":500,"body":{"success":false}}}'
 check "site API down: exits 1 and alerts"         [ "$(run delivery-check)$(alerts)" = 11 ]
@@ -216,9 +216,17 @@ check "... and says what was not expected"          grep -q 'skipped today, not 
 echo "$TODAY" > "$T/state/ai-picks.last-success"
 check "skipped then succeeded: expected again (exits 1)" [ "$(run delivery-check)" = 1 ]
 # Discord webhook missing is named as such.
+reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"not_configured\"}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "webhook not configured: exits 1 with that cause" bash -c "[ \"\$(bash '$JOBSH' delivery-check >/dev/null 2>&1; echo \$?)\" = 1 ] && grep -q 'daily report on Discord (webhook not configured)' '$T/log/delivery-check.log'"
+# AI picks are website only (owner 2026-12-12): no Discord post is fine, missing from the site still pages.
 reset "{$BUDGET_OK, $FULL, \"/api/cron/ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"not_configured\"}}, \"/api/cron/daily-ai-picks\": {\"status\":200,\"body\":{\"success\":true,\"discord\":\"posted\"}}}"
 touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
-check "webhook not configured: exits 1 with that cause" bash -c "[ \"\$(bash '$JOBSH' delivery-check >/dev/null 2>&1; echo \$?)\" = 1 ] && grep -q 'AI picks on Discord (webhook not configured)' '$T/log/delivery-check.log'"
+check "AI picks without Discord: exits 0, no alert" [ "$(run delivery-check)$(alerts)" = 00 ]
+reset "{$BUDGET_OK, $POSTED, \"/api/daily-bets\": {\"status\":200,\"body\":{\"success\":true,\"aiReport\":\"text\",\"botPicks\":[]}}}"
+touch "$T/paid.enabled"; run ai-picks > /dev/null; run daily-report > /dev/null
+check "AI picks missing from the site: exits 1"     [ "$(run delivery-check)" = 1 ]
+check "... naming only the site"                    grep -q "ALERT: NOT DELIVERED for $TODAY: AI picks on the site\$" "$T/log/delivery-check.log"
 # MODERATE: a catch-up start waits for the paid-job lock instead of checking mid-run.
 reset "{$FULL}"; mkdir -p "$T/state" "$T/lock"; echo "$TODAY" > "$T/state/ai-picks.discord-ok"; echo "$TODAY" > "$T/state/daily-report.discord-ok"
 ( exec 8>"$T/lock/dailyai-cron-paid.lock"; flock 8; sleep 2 ) & HOLD=$!
