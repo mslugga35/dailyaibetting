@@ -10,7 +10,7 @@ Each timer calls one cron route on the app over loopback (`127.0.0.1:3103`) with
 | `dailyai-ai-picks` | 10:00 daily | `/api/cron/ai-picks` | paid: Claude API Sonnet 4.6 (included Max-plan API credit) |
 | `dailyai-daily-report` | 10:20 daily | `/api/cron/daily-ai-picks` | paid: Claude API Sonnet 4.6 (+ posts to Discord if `DISCORD_CONSENSUS_WEBHOOK_URL` is set) |
 | `dailyai-blog-recap` | 10:40 daily, retried 12:40 / 14:40 / 16:40 / 18:40 until written (one post per ET day; later runs are no-ops). No fire picks by 18:40 = one Telegram notice | `/api/cron/generate-blog-recap` | free (data template, no model; since 2026-11-24) |
-| `dailyai-delivery-check` | 11:00 daily | `/api/daily-bets` (read-only) | free. One alert if today's report or AI picks are missing from the site or from Discord |
+| `dailyai-delivery-check` | 11:00 daily | `/api/daily-bets` (read-only) | free. One alert if today's report or AI picks are missing from the site, or the report from Discord (AI picks are website only) |
 
 03:15 avoids the hour DST skips (spring) or repeats (fall).
 

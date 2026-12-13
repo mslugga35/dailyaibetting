@@ -188,7 +188,8 @@ BODY="$(head -c 600 "$TMP" | tr '\r\n' '  ' | sed -E 's/Bearer [^ "]+/Bearer [RE
 SUCCESS="$(jget success)"
 if [ "$PAID" = 1 ]; then record_cost; fi
 
-# Same-day alarm for a silent stop on either channel (owner 2026-12-02). It looks at what was
+# Same-day alarm for a silent stop: report and AI picks on the site, the report also on Discord
+# (owner 2026-12-02; AI picks website only since 2026-12-12). It looks at what was
 # DELIVERED today, so it also catches what the jobs cannot report: a disabled timer, a missing
 # paid flag, a skipped run, or a Discord post that was refused.
 # Jobs that reported "skipped" today (no slate / offseason) and never succeeded later are not expected to deliver.
@@ -213,10 +214,11 @@ for job, field, label in (("daily-report","aiReport","daily report"),("ai-picks"
     if field in deg: out.append(label+" on the site UNKNOWN (database read failed)")
     elif not d.get(field): out.append(label+" on the site")
 print(", ".join(out))' "$TMP" "$skip")" || m="site check unreadable"
-  for j in daily-report ai-picks; do
+  # AI picks are website only (owner 2026-12-12), so only the daily report is expected on Discord.
+  for j in daily-report; do
     case ",$skip," in *",$j,"*) continue ;; esac
     [ "$(cat "$STATE_DIR/$j.discord-ok" 2>/dev/null)" = "$TODAY_ET" ] && continue
-    label="AI picks"; [ "$j" = daily-report ] && label="daily report"
+    label="daily report"
     st="$(cat "$STATE_DIR/$j.discord-state" 2>/dev/null)"
     case "$st" in
       "$TODAY_ET not_configured") m="${m:+$m, }$label on Discord (webhook not configured)" ;;
@@ -242,7 +244,7 @@ if [ "$JOB" = delivery-check ] && [ "$CODE" = 200 ] && [ "$SUCCESS" = true ]; th
     fi
   fi
   [ -n "$SKIP" ] && log "skipped today, not expected: $SKIP"
-  if [ -z "$MISSING" ]; then log "OK: site and Discord delivered for $TODAY_ET"; exit 0; fi
+  if [ -z "$MISSING" ]; then log "OK: site (report, AI picks) and Discord (report) delivered for $TODAY_ET"; exit 0; fi
   MSG="NOT DELIVERED for $TODAY_ET: $MISSING"
   alert "$MSG" || { sleep "${DAILYAI_ALERT_RETRY_S:-30}"; alert "$MSG"; }
   exit 1
