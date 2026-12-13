@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { getConsensusSource } from '@/lib/data/hb-consensus';
 import { CAPPER_BUCKETS, getVerifiedPerformance, toRecord, type Record3 } from '@/lib/data/performance';
 
@@ -24,7 +25,7 @@ const TTL_MS = 60_000;
 function serviceClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  return url && key ? createClient(url, key) : null;
+  return url && key ? createClient(url, key, { auth: SERVER_AUTH }) : null;
 }
 
 /** Graded fire rows in hb_consensus_live, before the opposite-side rule (results there are lowercase). */

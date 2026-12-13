@@ -21,6 +21,7 @@
  *   STRIPE_PORTAL_CONFIGURATION_ID  billing-portal configuration with plan switching disabled
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { stripe } from '@/lib/stripe';
 import { TRIAL_DAYS } from '@/lib/constants/subscription';
 import { PLANS, type PlanKey, type PricingMode, type PublicOffer } from '@/lib/pricing/plans';
@@ -94,7 +95,7 @@ function db(): SupabaseClient {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !key) throw new Error('Supabase service client not configured');
-    _db = createClient(url, key, { auth: { persistSession: false } });
+    _db = createClient(url, key, { auth: SERVER_AUTH });
   }
   return _db;
 }

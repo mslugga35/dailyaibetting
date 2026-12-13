@@ -16,6 +16,7 @@ import { getVerifiedPerformance } from '@/lib/data/performance';
 import { recordTable, cleanRecordRows } from '@/lib/data/record-source';
 import { getTodayET, getYesterdayET } from '@/lib/utils/date';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,6 +25,7 @@ function getSupabaseAdmin() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: SERVER_AUTH },
   );
 }
 
