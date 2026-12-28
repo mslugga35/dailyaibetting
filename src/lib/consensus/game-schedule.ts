@@ -57,6 +57,34 @@ const ESPN_ENDPOINTS: Record<string, string> = {
   NCAAB: 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard',
 };
 
+/** ESPN lists only featured college games unless the whole division is asked for. */
+const ESPN_ALL_TEAMS: Record<string, string> = {
+  NCAAF: '&groups=80&limit=300',
+  NCAAB: '&groups=50&limit=400',
+};
+
+const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Exact-match keys for one sport's games: names as listed, plus our standard form of the full names. */
+function matchKeys(sport: string, names: Set<string>): Set<string> {
+  const keys = new Set<string>();
+  for (const name of names) {
+    keys.add(cleanName(name));
+    if (name.length >= 5) keys.add(cleanName(standardizeTeamName(name, sport)));
+  }
+  return keys;
+}
+
+/** One retry: a single failed read would otherwise look like "no games today" and drop the whole sport. */
+async function fetchSchedule(url: string): Promise<Response> {
+  const read = () => fetch(url, {
+    headers: { 'Accept': 'application/json' },
+    cache: 'no-store', // gamesCache already limits this to one read per 30 min
+  });
+  const first = await read().catch(() => null);
+  return first?.ok ? first : read();
+}
+
 /**
  * Fetch today's games from ESPN API
  */
@@ -68,12 +96,9 @@ async function fetchTodaysGamesFromESPN(sport: string): Promise<string[]> {
     // Add date parameter to ensure we get TODAY's games (ESPN default may show yesterday)
     const today = getTodayET();
     const dateParam = today.replace(/-/g, ''); // YYYYMMDD format
-    const url = `${endpoint}?dates=${dateParam}`;
+    const url = `${endpoint}?dates=${dateParam}${ESPN_ALL_TEAMS[sport] ?? ''}`;
 
-    const response = await fetch(url, {
-      headers: { 'Accept': 'application/json' },
-      cache: 'no-store', // gamesCache above already limits this to one read per 30 min
-    });
+    const response = await fetchSchedule(url);
 
     if (!response.ok) {
       logger.warn('Schedule', `ESPN ${sport} API returned ${response.status}`);
@@ -285,16 +310,24 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
   ];
   const nflHasGames = (gamesCache.games.get('NFL')?.size || 0) > 0;
 
+  const keysBySport = new Map([...gamesCache.games].map(([sport, names]) => [sport, matchKeys(sport, names)]));
+
   for (const pick of picks) {
     const team = pick.standardizedTeam || pick.team || '';
     const sport = pick.sport.toUpperCase();
     const capper = pick.capper || 'Unknown';
     const teamLower = team.toLowerCase();
+    const teamClean = cleanName(team);
+    const standardizedClean = cleanName(standardizeTeamName(team, sport));
+    // Strategy 1: exact match on the listed or standardized name (most reliable)
+    const sportKeys = keysBySport.get(sport);
+    const isExactMatch = !!sportKeys && (sportKeys.has(standardizedClean) || sportKeys.has(teamClean));
 
     // SPECIAL: Reject NFL team names when NFL season has no games
     // This catches misclassified NFL picks (e.g., "Seattle" as NCAAB Seattle U)
     // EXCEPTION: Skip this check for NBA picks with "bucks" - don't confuse with "bucs"
-    if (!nflHasGames && sport !== 'NBA') {
+    // A team on its own sport's schedule is not a misfiled NFL pick (Winnipeg Jets, Florida Panthers).
+    if (!nflHasGames && sport !== 'NBA' && !isExactMatch) {
       const isNflTeam = NFL_KEYWORDS.some(kw => teamLower.includes(kw));
       // Also catch "Seattle @ New England" style matchups (NFL game format)
       const isNflMatchup = teamLower.includes('new england') || 
@@ -341,13 +374,6 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     }
 
     // Check if team is playing today
-    const teamClean = team.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const standardizedClean = standardizeTeamName(team, sport).toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    // Strategy 1: Exact match on standardized name (most reliable)
-    // The game set includes both raw ("nebraska cornhuskers") and standardized ("nebraska")
-    const isExactMatch = sportGames.has(standardizedClean) || sportGames.has(teamClean);
-
     // Strategy 2: Fuzzy match (for ESPN abbreviations like "PUR" matching "purdue")
     // ONLY used for pro sports (ESPN has reliable full coverage)
     // NOT used for college sports (too many false positives: "Arizona" → "Arizona State")

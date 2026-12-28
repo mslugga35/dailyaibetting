@@ -97,7 +97,7 @@ export function buildUserPrompt(data: ReportContext): string {
       if (games.length === 0) continue;
       sections.push(`\n## ${sportLabel(sport)} SCHEDULE (${games.length} games)\n`);
       games.slice(0, MAX_SCHEDULE_LINES).forEach(g => {
-        sections.push(`- ${g.awayTeam} (${g.awayRecord || '?'}) @ ${g.homeTeam} (${g.homeRecord || '?'}) — ${g.status}`);
+        sections.push(`- ${g.awayTeam} (${g.awayRecord || '?'}) @ ${g.homeTeam} (${g.homeRecord || '?'})`);
       });
       if (games.length > MAX_SCHEDULE_LINES) sections.push(`- (+${games.length - MAX_SCHEDULE_LINES} more games)`);
     }
