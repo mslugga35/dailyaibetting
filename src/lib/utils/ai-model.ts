@@ -5,7 +5,7 @@
  *
  * Cost protection, all fail closed:
  * 1. Monthly cap in the app (AI_MONTHLY_BUDGET_USD, 0 < cap <= 100). Before every call the worst-case
- *    cost of that call is reserved against this UTC month's ledger; the call is refused if it could
+ *    cost of that call is reserved against this billing period's ledger (UTC calendar month, or from AI_BUDGET_RESET_DAY); the call is refused if it could
  *    exceed the cap. After the call the reservation is replaced by the real cost from `usage`.
  *    The ledger is a JSON file (AI_SPEND_LEDGER_PATH, outside the app directory) so restarts and
  *    deploys keep the month's spend. It must be created once at setup: a MISSING ledger refuses the
@@ -22,11 +22,45 @@ import { dirname } from 'node:path';
 
 export const DEFAULT_MODEL = 'claude-sonnet-4-6';
 
-/** First-party Claude API prices, USD per token. */
-const PRICES: Record<string, { input: number; output: number }> = {
-  'claude-sonnet-4-6': { input: 3e-6, output: 15e-6 },
-  'claude-haiku-4-5': { input: 1e-6, output: 5e-6 },
+/**
+ * PRICE TABLE: first-party Claude API, USD per MILLION tokens (MTok). Read 2026-12-02 from the official docs:
+ *   models + IDs : https://platform.claude.com/docs/en/about-claude/models/overview
+ *   prices       : https://platform.claude.com/docs/en/about-claude/pricing  (model pricing + long context sections)
+ * Re-verify against those pages before adding a model; an unlisted model is REFUSED (fail closed).
+ * Columns: in / out = base input / output; w5m / w1h = 5-minute / 1-hour cache write; read = cache hit.
+ * Batch API (50% off) and fast mode are not used by DailyAI and are not priced here: never route those through this client.
+ * `tokenizerFactor`: Claude 4.7+ tokenizers emit ~30% more tokens for the same text (pricing page), so the
+ * chars-to-tokens worst-case estimate is divided by 3 / 1.3 for those models.
+ * `longPrompt`: Haiku 5.5 is tiered; a request whose prompt (input + cache read + cache write tokens) exceeds
+ * `longPromptTokens` pays the higher rates. Reservations ALWAYS use the higher tier.
+ */
+interface Rates { in: number; out: number; w5m: number; w1h: number; read: number }
+interface ModelPrice extends Rates { tokenizerFactor: number; longPrompt?: Rates }
+const LONG_PROMPT_TOKENS = 100_000;
+const SONNET_4_6: ModelPrice = { in: 3, out: 15, w5m: 3.75, w1h: 6, read: 0.3, tokenizerFactor: 1 };
+const HAIKU_4_5: ModelPrice = { in: 1, out: 5, w5m: 1.25, w1h: 2, read: 0.1, tokenizerFactor: 1 };
+export const PRICE_TABLE_VERIFIED_ON = '2026-12-02';
+const PRICES: Record<string, ModelPrice> = {
+  'claude-sonnet-4-6': SONNET_4_6,
+  'claude-haiku-4-5': HAIKU_4_5,
+  'claude-haiku-4-5-20251001': HAIKU_4_5, // dated snapshot id of the same model
+  // Haiku 5.5: tiered. <=100K prompt $0.10/$0.50; >100K prompt $0.50/$2.50 (cache read 0.01 / 0.05).
+  'claude-haiku-5-5': {
+    in: 0.1, out: 0.5, w5m: 0.125, w1h: 0.2, read: 0.01, tokenizerFactor: 1.3,
+    longPrompt: { in: 0.5, out: 2.5, w5m: 0.625, w1h: 1, read: 0.05 },
+  },
+  'claude-sonnet-5-5': { in: 2, out: 10, w5m: 2.5, w1h: 4, read: 0.1, tokenizerFactor: 1.3 },
+  'claude-opus-5-5': { in: 4, out: 20, w5m: 5, w1h: 8, read: 0.2, tokenizerFactor: 1.3 },
 };
+
+const perTok = (usdPerMTok: number) => usdPerMTok / 1e6;
+
+/** Highest-tier rates for a model (what a reservation must assume). Throws for an unpriced model. */
+function reserveRates(model: string): { r: Rates; tokenizerFactor: number } {
+  const p = Object.prototype.hasOwnProperty.call(PRICES, model) ? PRICES[model] : undefined;
+  if (!p) throw new AiBudgetError(`No price on file for ${model}: refusing paid call`);
+  return { r: p.longPrompt ?? p, tokenizerFactor: p.tokenizerFactor };
+}
 
 /** One request, no retries; must stay below the scheduler's per-job timeout minus data collection. */
 export const MODEL_TIMEOUT_MS = 240_000;
@@ -43,7 +77,7 @@ export class AiBudgetError extends Error {
 
 export interface BudgetStatus {
   budgetUsd: number;
-  /** This UTC month's recorded spend, including open reservations */
+  /** This period's recorded spend, including open reservations */
   usedMonthUsd: number;
   pct: number;
   month: string;
@@ -51,7 +85,38 @@ export interface BudgetStatus {
 
 interface Ledger { month: string; spentUsd: number; calls: number }
 
-const monthUtc = (now = new Date()) => now.toISOString().slice(0, 7);
+const MAX_RESET_DAY = 28;
+
+/**
+ * AI_BUDGET_RESET_DAY: day of the month (1-28, UTC) on which the plan's API credit resets. Unset/empty = 1
+ * (UTC calendar month). Anything else that is not an integer 1-28 refuses paid calls (fail closed).
+ */
+export function budgetResetDay(): number {
+  const raw = (process.env.AI_BUDGET_RESET_DAY ?? '').trim();
+  if (!raw) return 1;
+  const n = /^\d{1,2}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_RESET_DAY) {
+    throw new AiBudgetError('AI_BUDGET_RESET_DAY must be an integer 1-28: paid AI calls are disabled');
+  }
+  return n;
+}
+
+/**
+ * Ledger period key (UTC). Reset day 1 = 'YYYY-MM' (the original calendar-month key). Reset day d>1 = the
+ * start date 'YYYY-MM-DD' of the period containing `now`: this month's d on/after d, else last month's d.
+ */
+export function periodKey(now = new Date(), resetDay = 1): string {
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth(); // 0-based
+  if (resetDay <= 1) return `${y}-${String(m + 1).padStart(2, '0')}`;
+  let py = y;
+  let pm = m;
+  if (now.getUTCDate() < resetDay) { pm -= 1; if (pm < 0) { pm = 11; py -= 1; } }
+  return `${py}-${String(pm + 1).padStart(2, '0')}-${String(resetDay).padStart(2, '0')}`;
+}
+
+/** Period start as a sortable date string ('YYYY-MM' keys start on the 1st). */
+const periodStart = (key: string) => (key.length === 7 ? `${key}-01` : key);
 
 function monthlyBudgetUsd(): number {
   const raw = (process.env.AI_MONTHLY_BUDGET_USD ?? '').trim();
@@ -70,7 +135,7 @@ function ledgerPath(): string {
 
 /** Reads this month's ledger. Missing, unreadable or corrupt refuses the call (fail closed). */
 function readLedger(now = new Date()): Ledger {
-  const month = monthUtc(now);
+  const month = periodKey(now, budgetResetDay());
   let raw: string;
   try {
     raw = readFileSync(ledgerPath(), 'utf8');
@@ -86,8 +151,14 @@ function readLedger(now = new Date()): Ledger {
   if (typeof j.month !== 'string' || typeof j.spentUsd !== 'number' || !Number.isFinite(j.spentUsd) || j.spentUsd < 0) {
     throw new AiBudgetError('AI spend ledger corrupt: refusing paid call');
   }
-  if (j.month !== month) return { month, spentUsd: 0, calls: 0 };
-  return { month, spentUsd: j.spentUsd, calls: typeof j.calls === 'number' ? j.calls : 0 };
+  if (j.month !== month) {
+    // Only an OLDER period starts from zero. A stored period that is not older (e.g. the reset day was
+    // changed mid-period) keeps its spend: the cap can never be loosened by editing the env.
+    const known = /^\d{4}-\d{2}(-\d{2})?$/.test(j.month);
+    if (known && periodStart(j.month) < periodStart(month)) return { month, spentUsd: 0, calls: 0 };
+    if (!known) throw new AiBudgetError('AI spend ledger corrupt: refusing paid call');
+  }
+  return { month: j.month, spentUsd: j.spentUsd, calls: typeof j.calls === 'number' ? j.calls : 0 };
 }
 
 /** Atomic write (temp file + rename) so a crash never leaves a half-written ledger. */
@@ -105,19 +176,21 @@ export async function getBudgetStatus(now = new Date()): Promise<BudgetStatus> {
   return { budgetUsd, usedMonthUsd: l.spentUsd, pct: Math.round((l.spentUsd / budgetUsd) * 1000) / 10, month: l.month };
 }
 
-/** Upper bound on one call's cost: ~3 chars/token (high for English/JSON) in, full max_tokens out. */
+/** Upper bound on one call's cost: ~3 chars/token (high for English/JSON; ~2.3 on 4.7+ tokenizers) in, full max_tokens out, highest price tier. */
 export function worstCaseCostUsd(model: string, inputChars: number, maxTokens: number): number {
-  const p = PRICES[model];
-  if (!p) throw new AiBudgetError(`No price on file for ${model}: refusing paid call`);
-  return Math.ceil(inputChars / 3) * p.input + maxTokens * p.output;
+  const { r, tokenizerFactor } = reserveRates(model);
+  return Math.ceil((inputChars / 3) * tokenizerFactor) * perTok(r.in) + maxTokens * perTok(r.out);
 }
 
 export function actualCostUsd(model: string, usage: { input_tokens?: number | null; output_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): number {
-  const p = PRICES[model];
+  const p = Object.prototype.hasOwnProperty.call(PRICES, model) ? PRICES[model] : undefined;
   if (!p) throw new AiBudgetError(`No price on file for ${model}`);
   const n = (v: number | null | undefined) => (typeof v === 'number' && v > 0 ? v : 0);
-  return n(usage.input_tokens) * p.input + n(usage.cache_creation_input_tokens) * p.input * 1.25
-    + n(usage.cache_read_input_tokens) * p.input * 0.1 + n(usage.output_tokens) * p.output;
+  const prompt = n(usage.input_tokens) + n(usage.cache_creation_input_tokens) + n(usage.cache_read_input_tokens);
+  const r = p.longPrompt && prompt > LONG_PROMPT_TOKENS ? p.longPrompt : p;
+  // Cache writes are billed at the 1-hour rate here (>= the 5-minute rate): never under-count.
+  return n(usage.input_tokens) * perTok(r.in) + n(usage.cache_creation_input_tokens) * perTok(r.w1h)
+    + n(usage.cache_read_input_tokens) * perTok(r.read) + n(usage.output_tokens) * perTok(r.out);
 }
 
 // Paid calls run one at a time in this process, so two can never both pass the same check.
