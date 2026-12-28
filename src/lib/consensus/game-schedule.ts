@@ -28,6 +28,7 @@ interface ESPNEvent {
         displayName: string;
         shortDisplayName: string;
         abbreviation: string;
+        location?: string;
       };
     }[];
   }[];
@@ -65,12 +66,16 @@ const ESPN_ALL_TEAMS: Record<string, string> = {
 
 const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Exact-match keys for one sport's games: names as listed, plus our standard form of the full names. */
+/**
+ * Exact-match keys for one sport's games: names as listed, plus our standard form for pro teams.
+ * Never standardize a listed college name: it matches by prefix, so Texas Southern becomes "Texas"
+ * and an idle Texas would count as playing. ESPN's own school name is listed instead.
+ */
 function matchKeys(sport: string, names: Set<string>): Set<string> {
   const keys = new Set<string>();
   for (const name of names) {
     keys.add(cleanName(name));
-    if (name.length >= 5) keys.add(cleanName(standardizeTeamName(name, sport)));
+    if (name.length >= 5 && !sport.startsWith('NCAA')) keys.add(cleanName(standardizeTeamName(name, sport)));
   }
   return keys;
 }
@@ -121,6 +126,7 @@ async function fetchTodaysGamesFromESPN(sport: string): Promise<string[]> {
               teams.push(team.displayName);
               teams.push(team.shortDisplayName);
               teams.push(team.abbreviation);
+              if (sport.startsWith('NCAA') && team.location) teams.push(team.location);
             }
           }
         }
