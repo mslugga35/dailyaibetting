@@ -12,7 +12,7 @@
  * @module lib/consensus/game-schedule
  */
 
-import { standardizeTeamName } from './team-mappings';
+import { collegeKey, isListedCollege, standardizeTeamName } from './team-mappings';
 import { getTodayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient } from '@supabase/supabase-js';
@@ -66,16 +66,21 @@ const ESPN_ALL_TEAMS: Record<string, string> = {
 
 const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+const isCollege = (sport: string) => sport.startsWith('NCAA');
+
 /**
- * Exact-match keys for one sport's games: names as listed, plus our standard form for pro teams.
- * Never standardize a listed college name: it matches by prefix, so Texas Southern becomes "Texas"
- * and an idle Texas would count as playing. ESPN's own school name is listed instead.
+ * Exact-match keys for one sport's games. Pro: names as listed plus our standard form. College:
+ * collegeKey only, on both the schedule and the pick, because the standard form matches by prefix.
  */
 function matchKeys(sport: string, names: Set<string>): Set<string> {
   const keys = new Set<string>();
   for (const name of names) {
+    if (isCollege(sport)) {
+      keys.add(collegeKey(name));
+      continue;
+    }
     keys.add(cleanName(name));
-    if (name.length >= 5 && !sport.startsWith('NCAA')) keys.add(cleanName(standardizeTeamName(name, sport)));
+    if (name.length >= 5) keys.add(cleanName(standardizeTeamName(name, sport)));
   }
   return keys;
 }
@@ -124,9 +129,15 @@ async function fetchTodaysGamesFromESPN(sport: string): Promise<string[]> {
             const team = competitor.team;
             if (team) {
               teams.push(team.displayName);
-              teams.push(team.shortDisplayName);
-              teams.push(team.abbreviation);
-              if (sport.startsWith('NCAA') && team.location) teams.push(team.location);
+              const short = [team.shortDisplayName, team.abbreviation];
+              if (isCollege(sport)) {
+                const own = [team.displayName, team.location ?? team.displayName];
+                teams.push(own[1]);
+                // Skip a short form that our table gives to another school.
+                teams.push(...short.filter((s) => s && (own.some((o) => collegeKey(o) === collegeKey(s)) || !isListedCollege(s))));
+              } else {
+                teams.push(...short);
+              }
             }
           }
         }
@@ -192,6 +203,7 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
       // Add raw Odds API names (e.g., "nebraska cornhuskers")
       teams.add(game.home_team.toLowerCase());
       teams.add(game.away_team.toLowerCase());
+      if (isCollege(sport)) continue; // matchKeys handles college names; the standard form matches by prefix
       // Add standardized names (e.g., "nebraska") for exact matching against picks
       const homeStd = standardizeTeamName(game.home_team, sport).toLowerCase().replace(/[^a-z0-9]/g, '');
       const awayStd = standardizeTeamName(game.away_team, sport).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -327,7 +339,10 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     const standardizedClean = cleanName(standardizeTeamName(team, sport));
     // Strategy 1: exact match on the listed or standardized name (most reliable)
     const sportKeys = keysBySport.get(sport);
-    const isExactMatch = !!sportKeys && (sportKeys.has(standardizedClean) || sportKeys.has(teamClean));
+    // College: the name as written, since standardizedTeam was already shortened by prefix.
+    const isExactMatch = !!sportKeys && (isCollege(sport)
+      ? sportKeys.has(collegeKey(pick.team || team))
+      : sportKeys.has(standardizedClean) || sportKeys.has(teamClean));
 
     // SPECIAL: Reject NFL team names when NFL season has no games
     // This catches misclassified NFL picks (e.g., "Seattle" as NCAAB Seattle U)

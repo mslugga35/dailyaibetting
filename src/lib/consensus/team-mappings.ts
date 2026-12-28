@@ -463,6 +463,44 @@ function cleanTeamName(name: string): string {
   return cleaned.trim();
 }
 
+/** One spelling per school: no accents or leading "The", Saint = St at the start, State = St after it. */
+function collegeSpelling(name: string): string {
+  return cleanTeamName(name).normalize('NFD').toLowerCase().replace(/[^a-z0-9\s&-]/g, '').trim()
+    .replace(/^the\s+/, '')
+    .replace(/^st\s+/, 'saint ')
+    .replace(/(\S)\s+st(?=\s|$)/g, '$1 state')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/** ESPN's names for schools the table lists differently. Kept apart so standardizeTeamName stays as is. */
+const ESPN_COLLEGE_NAMES: Record<string, string[]> = {
+  'LIU': ['Long Island University', 'Long Island University Sharks'],
+  'SE Missouri State': ['Southeast Missouri State', 'Southeast Missouri State Redhawks'],
+  'UL Lafayette': ['Louisiana', "Louisiana Ragin' Cajuns"],
+  'UMKC': ['Kansas City', 'Kansas City Roos'],
+  'USC Upstate': ['South Carolina Upstate', 'South Carolina Upstate Spartans'],
+};
+
+const collegeByAlias = new Map<string, string>();
+for (const [school, aliases] of [...Object.entries(teamMappings.NCAAB), ...Object.entries(ESPN_COLLEGE_NAMES)]) {
+  for (const alias of [school, ...aliases]) {
+    const key = collegeSpelling(alias);
+    if (!collegeByAlias.has(key)) collegeByAlias.set(key, collegeSpelling(school));
+  }
+}
+
+/**
+ * Key that is equal only for the same school (basketball and football). Whole names and listed
+ * aliases only, never a prefix: standardizeTeamName turns "Texas Southern" into "Texas".
+ */
+export function collegeKey(name: string): string {
+  const key = collegeSpelling(name);
+  return collegeByAlias.get(key) ?? key;
+}
+
+/** True when our table knows this exact name or abbreviation. */
+export const isListedCollege = (name: string): boolean => collegeByAlias.has(collegeSpelling(name));
+
 /**
  * Enhanced team standardization with fuzzy matching
  * 
