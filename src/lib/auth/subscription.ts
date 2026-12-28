@@ -1,12 +1,14 @@
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { isProStatus, type SubscriptionStatus } from '@/lib/constants/subscription';
 import { isSignedOutAuthError } from '@/lib/auth/apply-entitlement-response';
 
 function createServiceClient() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: SERVER_AUTH }
   );
 }
 

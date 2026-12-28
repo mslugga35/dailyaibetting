@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createHmac } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { Database } from '@/lib/supabase/database.types';
 
@@ -219,7 +220,7 @@ export async function resolveUser(request: Request) {
     const sb = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { global: { headers: { Authorization: `Bearer ${token}` } } }
+      { auth: SERVER_AUTH, global: { headers: { Authorization: `Bearer ${token}` } } }
     );
     const { data } = await sb.auth.getUser(token);
     return data.user;
@@ -243,7 +244,7 @@ export function getSupabaseAdmin() {
       // Fail loudly — never silently fall back to the anon key for admin ops.
       throw new Error('Supabase admin client requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
     }
-    _supabaseAdmin = createClient<Database>(url, serviceKey);
+    _supabaseAdmin = createClient<Database>(url, serviceKey, { auth: SERVER_AUTH });
   }
   return _supabaseAdmin;
 }

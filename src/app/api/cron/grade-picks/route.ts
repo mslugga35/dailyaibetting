@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import { cronAuthGuard } from '@/lib/api-helpers';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { standardizeTeamName as canonicalTeamName } from '@/lib/consensus/team-mappings';
 
 // Force dynamic rendering
@@ -62,7 +63,7 @@ function getSupabase(): SupabaseClient | null {
     return null;
   }
 
-  return createClient(url, finalKey);
+  return createClient(url, finalKey, { auth: SERVER_AUTH });
 }
 
 // ============ TEAM STANDARDIZATION (simplified) ============

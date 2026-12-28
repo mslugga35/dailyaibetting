@@ -19,6 +19,7 @@ import { identifySport } from '../consensus/team-mappings';
 import { getTodayET, getYesterdayET } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 
 // Supabase configuration
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -206,7 +207,7 @@ export async function fetchPicksFromSupabase(): Promise<RawPick[]> {
   }
 
   try {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: SERVER_AUTH });
     const todayStr = getTodayET();
     
     // Calculate tomorrow for wide range
@@ -277,7 +278,7 @@ export async function fetchYesterdayPicksFromSupabase(): Promise<RawPick[]> {
   if (!SUPABASE_URL || !SUPABASE_KEY) return [];
 
   try {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: SERVER_AUTH });
     const yesterdayStr = getYesterdayET();
 
     const yesterdayDate = new Date(yesterdayStr + 'T12:00:00Z');

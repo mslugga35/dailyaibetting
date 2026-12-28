@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import harborPosts from '@/lib/harbor-posts.json';
 import { resolveBlogContent, displayTitle } from '@/lib/blog-content';
 import { rateLimitGuard, parseIntParam, safeEqual } from '@/lib/api-helpers';
@@ -15,7 +16,7 @@ function getSupabaseAdmin() {
     return null;
   }
 
-  return createClient(supabaseUrl, supabaseServiceKey);
+  return createClient(supabaseUrl, supabaseServiceKey, { auth: SERVER_AUTH });
 }
 
 // GET - Fetch blog posts

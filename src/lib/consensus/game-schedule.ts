@@ -16,6 +16,7 @@ import { standardizeTeamName } from './team-mappings';
 import { getTodayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 
 interface ESPNEvent {
   id: string;
@@ -123,7 +124,7 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
   }
 
   try {
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const supabase = createClient(supabaseUrl, supabaseKey, { auth: SERVER_AUTH });
     const todayStr = getTodayET();
 
     // Compute tomorrow's date for range query

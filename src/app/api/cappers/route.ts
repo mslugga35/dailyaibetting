@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { describeUpstreamError } from '@/lib/data/upstream-error';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import { rateLimitGuard, parseIntParam, resolveUser } from '@/lib/api-helpers';
 import { isPremium, EntitlementUnavailableError } from '@/lib/auth/subscription';
 import { isAdminUser } from '@/lib/auth/admin';
@@ -45,7 +46,7 @@ function getSupabase(): SupabaseClient | null {
     return null;
   }
 
-  supabase = createClient(url, key);
+  supabase = createClient(url, key, { auth: SERVER_AUTH });
   return supabase;
 }
 
