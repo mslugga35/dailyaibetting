@@ -12,7 +12,7 @@
  * @module lib/consensus/game-schedule
  */
 
-import { collegeKey, isListedCollege, standardizeTeamName } from './team-mappings';
+import { collegeKey, collegeWithoutMascot, isListedCollege, pickCollegeKey, standardizeTeamName } from './team-mappings';
 import { getTodayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient } from '@supabase/supabase-js';
@@ -203,7 +203,12 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
       // Add raw Odds API names (e.g., "nebraska cornhuskers")
       teams.add(game.home_team.toLowerCase());
       teams.add(game.away_team.toLowerCase());
-      if (isCollege(sport)) continue; // matchKeys handles college names; the standard form matches by prefix
+      if (isCollege(sport)) {
+        // The feed has no separate school name. The standard form would match by prefix.
+        teams.add(collegeWithoutMascot(game.home_team).toLowerCase());
+        teams.add(collegeWithoutMascot(game.away_team).toLowerCase());
+        continue;
+      }
       // Add standardized names (e.g., "nebraska") for exact matching against picks
       const homeStd = standardizeTeamName(game.home_team, sport).toLowerCase().replace(/[^a-z0-9]/g, '');
       const awayStd = standardizeTeamName(game.away_team, sport).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -341,7 +346,7 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     const sportKeys = keysBySport.get(sport);
     // College: the name as written, since standardizedTeam was already shortened by prefix.
     const isExactMatch = !!sportKeys && (isCollege(sport)
-      ? sportKeys.has(collegeKey(pick.team || team))
+      ? sportKeys.has(pickCollegeKey(pick.team || team))
       : sportKeys.has(standardizedClean) || sportKeys.has(teamClean));
 
     // SPECIAL: Reject NFL team names when NFL season has no games

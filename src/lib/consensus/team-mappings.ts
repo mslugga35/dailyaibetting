@@ -472,9 +472,12 @@ function collegeSpelling(name: string): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-/** ESPN's names for schools the table lists differently. Kept apart so standardizeTeamName stays as is. */
+/** Extra names for schools, mostly ESPN's own. Kept apart so standardizeTeamName stays as is. */
 const ESPN_COLLEGE_NAMES: Record<string, string[]> = {
   'LIU': ['Long Island University', 'Long Island University Sharks'],
+  'Miami': ['Miami (FL)', 'Miami FL', 'Miami Florida'],
+  'Michigan State': ['Mich St', 'Mich State'],
+  "Mount St. Mary's": ["Mount Saint Mary's", "Mount Saint Mary's Mountaineers"],
   'SE Missouri State': ['Southeast Missouri State', 'Southeast Missouri State Redhawks'],
   'UL Lafayette': ['Louisiana', "Louisiana Ragin' Cajuns"],
   'UMKC': ['Kansas City', 'Kansas City Roos'],
@@ -497,6 +500,20 @@ export function collegeKey(name: string): string {
   const key = collegeSpelling(name);
   return collegeByAlias.get(key) ?? key;
 }
+
+// Where a pick stops naming its school: the opponent, or the first betting word or number.
+const PICK_REST = /\s*\/.*$|\s+(?:vs?\.?|@|at)\s.*$|[\s(]+(?:[-+]?[.\d]|[ou][.\d]|(?:pk|pick|even|ev|ml|money\s?line|over|under|total|team total|tt|spread|[hq][1-4]|first|second|half|game|full|live|alt|to win|parlay|teaser|max)\b).*$/i;
+const PICK_LEAD = /^(?:over\s*|under\s*|[ou]|#|no\.?\s*|\()?[.\d]+½?\)?\s+/i;
+
+/** collegeKey for a team as a pick writes it: "#5 Duke 1H -2.5", "Duke/Kansas Over 140" -> Duke. */
+export const pickCollegeKey = (text: string): string => collegeKey(text.trim().replace(PICK_LEAD, '').replace(PICK_REST, ''));
+
+const TWO_WORD_MASCOT = /\s+(?:big (?:green|red)|black (?:bears|knights)|blue (?:demons|devils|hens|hose|raiders)|crimson tide|delta devils|demon deacons|fighting \S+|golden \S+|great danes|green wave|horned frogs|mean green|mountain hawks|nittany lions|purple (?:aces|eagles)|ragin'? cajuns|rainbow warriors|red (?:foxes|raiders|storm|wolves)|river hawks|runnin'? bulldogs|scarlet knights|screaming eagles|sun devils|tar heels|thundering herd|wolf pack|yellow jackets)$/i;
+
+/** "Texas Southern Tigers" -> "Texas Southern". Only for full names that end in a mascot (odds feed). */
+export const collegeWithoutMascot = (fullName: string): string => (
+  TWO_WORD_MASCOT.test(fullName) ? fullName.replace(TWO_WORD_MASCOT, '') : fullName.replace(/\s+\S+$/, '')
+);
 
 /** True when our table knows this exact name or abbreviation. */
 export const isListedCollege = (name: string): boolean => collegeByAlias.has(collegeSpelling(name));

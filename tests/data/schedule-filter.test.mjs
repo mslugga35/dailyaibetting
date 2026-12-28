@@ -44,8 +44,7 @@ for (const source of ['ESPN', 'odds feed']) {
           events: source === 'ESPN' && url.includes('mens-college-basketball') ? [...featured, ...playing.map((s, i) => game(`${s} Mascots`, `Filler${i} Kings`))] : [],
         }));
         if (source === 'odds feed') {
-          // The feed has no separate school name, so list each school as picks write it.
-          harness().db.seed('hb_games', [...playing, ...Array.from({ length: 20 }, (_, i) => `Filler${i} Kings`)].map((team, i) => (
+          harness().db.seed('hb_games', playing.map((s) => `${s} Mascots`).map((team, i) => (
             { sport: 'basketball_ncaab', home_team: team, away_team: `Visitor${i} Aces`, commence_time: `${getTodayET()}T20:00:00Z` })));
         }
         const picks = normalizePicks(PAIRS.flat().map((team, i) => ({ service: `c${i}`, pick: `${team} -3.5`, matchup: '', league: 'NCAAB', date: getTodayET() })));
@@ -56,3 +55,24 @@ for (const source of ['ESPN', 'odds feed']) {
     });
   }
 }
+
+test('college picks with betting text, rank or opponent keep their own school, on the raw and normalized path', async () => {
+  setup();
+  const realNow = Date.now;
+  const later = realNow() + 9 * 3600_000;
+  Date.now = () => later;
+  try {
+    harness().fetchRoutes.set('https://site.api.espn.com/', async (url) => Response.json({
+      events: url.includes('mens-college-basketball') ? [...featured, game('Duke Devils', 'Miami Hurricanes'), game('Miami (OH) RedHawks', 'Alabama Tide')] : [],
+    }));
+    const forms = (school) => ['', ' 1H', ' 1H -2.5', ' (-3.5)', ' ML', ' moneyline', ' ML (-150) 3 units', ' -3.5 -110', ' -3.5 2u', ' -4½ (1.5u)', ' PK', ' TT o72.5', ' team total over 70', ' vs Kansas over 150.5', ' @ Kansas u140', '/Kansas Over 140.5'].map((f) => school + f)
+      .concat(`#5 ${school}`, `No. 5 ${school} -3`, `Over 140.5 ${school}/Kansas`);
+    const kept = async (names) => {
+      const raw = names.map((team) => ({ team, sport: 'NCAAB' }));
+      const norm = normalizePicks(names.map((n, i) => ({ service: `c${i}`, pick: n, matchup: '', league: 'NCAAB', date: getTodayET() })));
+      return Promise.all([raw, norm].map(async (picks) => (await quietly(() => filterToTodaysGamesAsync(picks))).filtered.length));
+    };
+    for (const school of ['Duke', 'Miami (FL)', 'Miami (OH)', 'Alabama']) assert.deepEqual(await kept(forms(school)), [19, 19], school);
+    for (const school of ['Duke State', 'Alabama State', 'North Alabama', 'Texas']) assert.deepEqual(await kept(forms(school)), [0, 0], school);
+  } finally { Date.now = realNow; }
+});
