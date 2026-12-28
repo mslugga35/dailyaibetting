@@ -4,13 +4,21 @@ import { SERVER_AUTH } from '@/lib/supabase/server-auth';
 import harborPosts from '@/lib/harbor-posts.json';
 import { resolveBlogContent } from '@/lib/blog-content';
 
+// Built on request, never at build time. As a static route its Supabase read was stored in
+// .next/cache/fetch-cache for a year and reused by every later build: from 2026-11-28 to 2026-12-28
+// the live sitemap missed all 14 new daily recaps, although it was rebuilt several times.
+export const dynamic = 'force-dynamic';
+
 const SPORTS = ['nba', 'nfl', 'nhl', 'mlb', 'ncaab', 'ncaaf'];
 
 function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  return createClient(url, key, { auth: SERVER_AUTH });
+  return createClient(url, key, {
+    auth: SERVER_AUTH,
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }) },
+  });
 }
 
 /**

@@ -27,6 +27,7 @@
   "tests/content/muse-b3eacc4.test.mjs": 6,
   "tests/content/policies.test.mjs": 11,
   "tests/content/qa-nov19-fixes.test.mjs": 7,
+  "tests/content/sitemap-fresh.test.mjs": 2,
   "tests/content/upstream-error.test.mjs": 11,
   "tests/content/welcome-email.test.mjs": 23,
   "tests/data/bot-record.test.mjs": 1,
