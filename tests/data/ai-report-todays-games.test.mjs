@@ -1,0 +1,71 @@
+/**
+ * 2026-12-28: the report's top bet was Cowboys +3.5, a game played the day before. The ESPN boards were
+ * a month old (Next fetch cache) and Sunday's picks were still in Monday's window. Replays that Monday.
+ */
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setup, harness, quietly } from '../harness/helpers.mjs';
+
+const collect = await import('../../src/lib/daily-ai-picks/collect.ts');
+const { filterToTodaysGamesAsync } = await import('../../src/lib/consensus/game-schedule.ts');
+
+const now = new Date();
+const et = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const today = et(now);
+const yesterday = et(new Date(now.getTime() - 24 * 3600_000));
+const game = (date, away, home, status) => ({ date, shortName: `${away} @ ${home}`, competitions: [{ status: { type: { name: status } },
+  competitors: [['home', home], ['away', away]].map(([homeAway, displayName]) => ({
+    homeAway, team: { displayName, shortDisplayName: displayName.split(' ').pop(), abbreviation: '' }, records: [{ summary: '1-1' }],
+  })) }] });
+const sunday = game(`${yesterday}T18:00:00Z`, 'Jacksonville Jaguars', 'Dallas Cowboys', 'STATUS_FINAL');
+const monday = game(now.toISOString(), 'New York Giants', 'Detroit Lions', 'STATUS_SCHEDULED');
+
+beforeEach(() => {
+  setup();
+  harness().fetchRoutes.set('https://site.api.espn.com/', async (url) => Response.json({
+    leagues: [{ season: { type: { type: 2 } } }],
+    // The default board is the whole week; the dated one is today only.
+    events: url.includes('football/nfl') ? (url.includes('dates=') ? [monday] : [sunday, monday]) : [],
+  }));
+  for (const u of ['https://partner-api.prizepicks.com/', 'https://gamma-api.polymarket.com/', 'https://api.elections.kalshi.com/', 'https://statsapi.mlb.com/']) {
+    harness().fetchRoutes.set(u, async () => Response.json(u.includes('gamma') ? [] : {}));
+  }
+});
+
+test("yesterday's games and picks never reach the report; today's do", async () => {
+  const pick = (team, pick_type, posted_at) => ({ sport: 'nfl', team, opponent: null, pick_type, line: '3.5', odds: -110, units: 5, capper_id: 'c1', posted_at });
+  harness().db.seed('hb_cappers', [{ id: 'c1', name: 'Hank' }]);
+  harness().db.seed('hb_picks', [
+    pick('Dallas Cowboys', 'spread', `${yesterday}T21:00:00+00:00`),
+    pick('Dak Prescott', 'prop', `${yesterday}T21:00:00+00:00`),
+    pick('Detroit Lions', 'spread', `${yesterday}T23:00:00+00:00`),
+    pick('Jahmyr Gibbs', 'prop', `${today}T15:00:00+00:00`),
+  ]);
+  const c = await quietly(() => collect.collectAllData(now));
+  assert.deepEqual(c.expertPicks.picks.map((p) => p.team).sort(), ['Detroit Lions', 'Jahmyr Gibbs']);
+  assert.deepEqual(c.espnSchedule.nfl.map((g) => g.name), ['New York Giants @ Detroit Lions']);
+});
+
+test('a finished or already started game is not offered', () => {
+  assert.equal(collect.isUpcomingToday(monday, today), true);
+  assert.equal(collect.isUpcomingToday(sunday, today), false);
+  assert.equal(collect.isUpcomingToday(game(now.toISOString(), 'A', 'B', 'STATUS_IN_PROGRESS'), today), false);
+});
+
+test('AI picks for teams that are not playing are rejected', async () => {
+  const { filtered, rejected } = await quietly(() => filterToTodaysGamesAsync(
+    ['Buffalo Bills', 'Kansas City Chiefs', 'Philadelphia Eagles', 'Detroit Lions'].map((team) => ({ team, sport: 'NFL' }))));
+  assert.deepEqual(filtered.map((p) => p.team), ['Detroit Lions']);
+  assert.equal(rejected.length, 3);
+});
+
+test('the engine applies that filter before saving, and no schedule read is cached by Next', () => {
+  const read = (p) => readFileSync(new URL(`../../src/lib/${p}`, import.meta.url), 'utf8');
+  const engine = read('ai-picks/engine.ts');
+  assert.ok(engine.indexOf('filterToTodaysGamesAsync(parsed)') > 0);
+  assert.ok(engine.indexOf('filterToTodaysGamesAsync(parsed)') < engine.indexOf('await savePicks(picks)'));
+  for (const p of ['daily-ai-picks/collect.ts', 'consensus/game-schedule.ts', 'data/espn-scores.ts']) {
+    assert.doesNotMatch(read(p), /next:\s*\{\s*revalidate/, p);
+  }
+});

@@ -17,7 +17,8 @@
  */
 
 import { getSupabaseAdmin } from '@/lib/api-helpers';
-import { getTodayET, getYesterdayET } from '@/lib/utils/date';
+import { getTodayET, getYesterdayET, toEasternDate } from '@/lib/utils/date';
+import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
 import { getConsensusSource, fetchHbConsensus, toConsensusPick } from '@/lib/data/hb-consensus';
 import type { SharedConsensusLite } from '@/lib/ai-picks/consensus-section';
 import {
@@ -157,7 +158,7 @@ async function collectPrizePicks(sports: string[]): Promise<PrizePicksProp[]> {
 async function collectPrizePicksLeague(sport: string, leagueId: number): Promise<PrizePicksProp[]> {
   try {
     const res = await fetch(`https://partner-api.prizepicks.com/projections?league_id=${leagueId}&per_page=250`, {
-      next: { revalidate: 3600 }, // cache 1 hour
+      cache: 'no-store', // see collectESPN
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -204,7 +205,7 @@ async function collectMLBSchedule(): Promise<MLBGame[]> {
     const today = getTodayET();
     const res = await fetch(
       `https://statsapi.mlb.com/api/v1/schedule?sportId=1&date=${today}&hydrate=probablePitcher,team`,
-      { next: { revalidate: 3600 } }
+      { cache: 'no-store' }
     );
     if (!res.ok) return [];
     const data = await res.json();
@@ -234,22 +235,45 @@ async function collectMLBSchedule(): Promise<MLBGame[]> {
 
 // ── ESPN Multi-Sport ──────────────────────────────────────────────────────────
 
+/** An event that starts on this ET date and has not started: the only kind a new bet can be placed on. */
+export function isUpcomingToday(event: Record<string, unknown>, today: string): boolean {
+  const comp = (event.competitions as Array<{ status?: { type?: { name?: string } } }> | undefined)?.[0];
+  return typeof event.date === 'string' && toEasternDate(event.date) === today
+    && comp?.status?.type?.name === 'STATUS_SCHEDULED';
+}
+
 interface ESPNResult {
   schedule: Record<string, ESPNGame[]>;
   signals: Partial<Record<TrackedSport, EspnSeasonSignal>>;
 }
 
+/** ESPN lists only ranked college teams unless the whole division is asked for. */
+const ESPN_ALL_TEAMS: Partial<Record<TrackedSport, string>> = {
+  ncaab: '&groups=50&limit=400', ncaaf: '&groups=80&limit=300',
+};
+
+/**
+ * Every collector here reads live (`no-store`). They run once a day, so caching saves nothing, and
+ * Next's fetch cache served the 2026-11-23 scoreboards to every run until 2026-12-28: finished games,
+ * wrong opponents and month-old records reached the report and the AI picks.
+ */
 async function collectESPN(): Promise<ESPNResult> {
+  const today = getTodayET();
   const schedule: Record<string, ESPNGame[]> = {};
   const signals: Partial<Record<TrackedSport, EspnSeasonSignal>> = {};
   const results = await Promise.allSettled(
     TRACKED_SPORTS.map(async (sport) => {
-      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${sport.espnPath}/scoreboard`, {
-        next: { revalidate: 3600 },
-      });
+      const url = `https://site.api.espn.com/apis/site/v2/sports/${sport.espnPath}/scoreboard`;
+      // The default board (a week, or the latest slate) says whether the sport is in season;
+      // the dated board says who plays today.
+      const [res, dayRes] = await Promise.all([
+        fetch(url, { cache: 'no-store' }),
+        fetch(`${url}?dates=${today.replace(/-/g, '')}${ESPN_ALL_TEAMS[sport.key] ?? ''}`, { cache: 'no-store' }),
+      ]);
       // A failed fetch is "unknown", not "no games": season.ts falls back to the calendar.
-      if (!res.ok) throw new Error(`ESPN ${sport.key} ${res.status}`);
+      if (!res.ok || !dayRes.ok) throw new Error(`ESPN ${sport.key} ${res.status}/${dayRes.status}`);
       const data = await res.json();
+      const dayEvents = ((await dayRes.json()).events || []) as Array<Record<string, unknown>>;
       const events = (data.events || []) as Array<Record<string, unknown>>;
       const rawType = (data.leagues as Array<{ season?: { type?: { type?: unknown } } }> | undefined)?.[0]?.season?.type?.type;
       const signal: EspnSeasonSignal = {
@@ -258,7 +282,7 @@ async function collectESPN(): Promise<ESPNResult> {
         seasonType: Number.isFinite(Number(rawType)) && rawType !== null && rawType !== undefined ? Number(rawType) : null,
       };
 
-      const games: ESPNGame[] = events.map((e: Record<string, unknown>) => {
+      const games: ESPNGame[] = dayEvents.filter((e) => isUpcomingToday(e, today)).map((e: Record<string, unknown>) => {
         const comp = (e.competitions as Array<Record<string, unknown>>)?.[0];
         const competitors = comp?.competitors as Array<Record<string, unknown>> || [];
         const home = competitors.find((c: Record<string, unknown>) => c.homeAway === 'home') as Record<string, unknown> | undefined;
@@ -364,7 +388,7 @@ async function collectPolymarket(): Promise<PolymarketOdds[]> {
   try {
     const res = await fetch(
       'https://gamma-api.polymarket.com/markets?closed=false&active=true&limit=100&order=volume24hr&ascending=false',
-      { next: { revalidate: 3600 } }
+      { cache: 'no-store' }
     );
     if (!res.ok) return [];
     const markets = await res.json();
@@ -396,9 +420,7 @@ async function collectPolymarket(): Promise<PolymarketOdds[]> {
 
 /**
  * Bound a collector so one hung upstream API can't consume the whole maxDuration (120s).
- * Uses Promise.race (NOT an AbortSignal) on purpose — adding a signal to the inner
- * fetch() would opt it out of Next.js's `revalidate` cache. Collectors already
- * try/catch to safe defaults, so the fallback here only fires on a true hang.
+ * Collectors already try/catch to safe defaults, so the fallback here only fires on a true hang.
  */
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -419,6 +441,25 @@ async function collectSharedConsensus(): Promise<SharedConsensusLite[] | null> {
   } catch {
     return []; // hb mode: unavailable = no consensus section, never a raw-pick fallback
   }
+}
+
+/**
+ * Drop expert picks for games that are not today. The query window opens the previous afternoon, so
+ * on Mondays it is full of Sunday's games. Teams are checked with the same schedule filter as the
+ * consensus pages. A prop names a player, not a team, so it must have been posted today instead.
+ */
+async function keepTodaysPicks(expertPicks: ReportContext['expertPicks']): Promise<ReportContext['expertPicks']> {
+  const today = getTodayET();
+  const isProp = (p: { pick_type?: string | null }) => p.pick_type === 'prop';
+  const { filtered } = await filterToTodaysGamesAsync(
+    expertPicks.picks.filter((p) => !isProp(p)).map((p) => ({ team: p.team ?? '', sport: normalizeSport(p.sport), pick: p })),
+  );
+  const keep = new Set(filtered.map((f) => f.pick));
+  const picks = expertPicks.picks.filter((p) => (isProp(p) ? toEasternDate(p.posted_at) === today : keep.has(p)));
+  if (picks.length < expertPicks.picks.length) {
+    console.log(`[daily-ai-picks] ${expertPicks.picks.length - picks.length} of ${expertPicks.picks.length} expert picks dropped: not for a game today`);
+  }
+  return { picks, capperCount: new Set(picks.map((p) => p.capper_name)).size };
 }
 
 /** Keep only picks for in-season sports; sport normalised to its hb_sport_type key. */
@@ -445,7 +486,7 @@ export function countPicksBySport(picks: Array<{ sport: string | null }>): Recor
 export async function collectAllData(now: Date = new Date()): Promise<ReportContext> {
   // Phase 1: what decides the season (ESPN + today's picks), plus anything sport-agnostic.
   const [rawPicks, espn, polymarket, sharedConsensus] = await Promise.all([
-    withTimeout(collectExpertPicks(), 20000, { picks: [], capperCount: 0 }),
+    withTimeout(collectExpertPicks().then(keepTodaysPicks), 30000, { picks: [], capperCount: 0 }),
     withTimeout(collectESPN(), 15000, { schedule: {}, signals: {} } as ESPNResult),
     withTimeout(collectPolymarket(), 15000, []),
     withTimeout(collectSharedConsensus(), 15000, null),

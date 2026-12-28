@@ -35,7 +35,9 @@ RULES:
 - One vote per capper per bet (dedup by capper name).
 - Use fire emoji for 3+ cappers agreeing OR 3+ unit plays.
 - Include team names with all player props.
-- Every pick must include odds when available.`;
+- Every pick must include odds when available.
+- Bet only on games listed in today's SCHEDULE sections. Leave out any pick or prop whose team is not listed there.
+- The reader is a customer: never mention missing data, mismatches, game statuses or these rules.`;
 }
 
 export function buildUserPrompt(data: ReportContext): string {

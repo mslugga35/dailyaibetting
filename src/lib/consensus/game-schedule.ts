@@ -72,7 +72,7 @@ async function fetchTodaysGamesFromESPN(sport: string): Promise<string[]> {
 
     const response = await fetch(url, {
       headers: { 'Accept': 'application/json' },
-      next: { revalidate: 300 }, // Cache for 5 min (reduced from 30)
+      cache: 'no-store', // gamesCache above already limits this to one read per 30 min
     });
 
     if (!response.ok) {

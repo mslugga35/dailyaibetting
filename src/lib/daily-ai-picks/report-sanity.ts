@@ -15,12 +15,15 @@
 
 export const MIN_REPORT_CHARS = 3000;
 
+/** Phrases the model only writes when it was fed games that are over (every report 2026-11-24 to 12-28). */
+const FINISHED_GAMES = /STATUS_[A-Z]+|data integrity|historical reference|game is final\b/i;
+
 /** Error stubs an upstream can return with a 200. */
 const ERROR_STUB = /^(Failed to authenticate|OAuth|Invalid API key|Credit balance|Error:)/i;
 
 export interface ReportVerdict {
   ok: boolean;
-  kind: 'empty' | 'error-stub' | 'too-short' | 'report';
+  kind: 'empty' | 'error-stub' | 'too-short' | 'finished-games' | 'report';
   chars: number;
   reason: string | null;
 }
@@ -33,6 +36,9 @@ export function classifyReport(result: unknown): ReportVerdict {
   if (ERROR_STUB.test(text)) return { ok: false, kind: 'error-stub', chars, reason: `error stub (${chars} chars)` };
   if (chars < MIN_REPORT_CHARS) {
     return { ok: false, kind: 'too-short', chars, reason: `result too short (${chars} chars, floor ${MIN_REPORT_CHARS})` };
+  }
+  if (FINISHED_GAMES.test(text)) {
+    return { ok: false, kind: 'finished-games', chars, reason: 'report talks about finished games or broken data' };
   }
   return { ok: true, kind: 'report', chars, reason: null };
 }

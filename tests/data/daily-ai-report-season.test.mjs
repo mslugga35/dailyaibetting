@@ -128,12 +128,12 @@ beforeEach(() => setup());
 function espnRoutes(now) {
   harness().fetchRoutes.set('https://site.api.espn.com/', async (url) => {
     const ev = (date) => ({ date, shortName: 'A @ B', competitions: [{ status: { type: { name: 'STATUS_SCHEDULED' } }, competitors: [
-      { homeAway: 'home', team: { displayName: 'Home' }, records: [{ summary: '5-5' }] },
-      { homeAway: 'away', team: { displayName: 'Away' }, records: [{ summary: '4-6' }] },
+      { homeAway: 'home', team: { displayName: 'Boston Celtics', shortDisplayName: 'Celtics', abbreviation: 'BOS' }, records: [{ summary: '5-5' }] },
+      { homeAway: 'away', team: { displayName: 'New York Knicks', shortDisplayName: 'Knicks', abbreviation: 'NY' }, records: [{ summary: '4-6' }] },
     ] }] });
     if (url.includes('baseball/mlb')) return Response.json({ leagues: [{ season: { type: { type: 4 } } }], events: [] });
     if (url.includes('basketball/nba') || url.includes('hockey/nhl')) {
-      return Response.json({ leagues: [{ season: { type: { type: 2 } } }], events: [ev(hoursFrom(now, 5))] });
+      return Response.json({ leagues: [{ season: { type: { type: 2 } } }], events: [ev(now.toISOString())] });
     }
     if (url.includes('college-basketball')) return new Response('down', { status: 503 }); // → calendar
     return Response.json({ leagues: [{ season: { type: { type: 2 } } }], events: [] });
@@ -204,6 +204,10 @@ test('report sanity: stubs, empties and truncated tails rejected; a real report 
   assert.equal(sanity.classifyReport('Error: upstream 502').kind, 'error-stub');
   assert.equal(sanity.classifyReport('x'.repeat(866)).kind, 'too-short');
   assert.equal(sanity.classifyReport('x'.repeat(sanity.MIN_REPORT_CHARS)).ok, true);
+  // Lines from the report that went live 2026-12-28.
+  for (const bad of ['⚠️ DATA INTEGRITY NOTES', '✅ Game is STATUS_FINAL — historical reference only']) {
+    assert.equal(sanity.classifyReport(`${bad}\n${'x'.repeat(sanity.MIN_REPORT_CHARS)}`).kind, 'finished-games');
+  }
 });
 
 test('parlay math: a 12-leg "+150 to +250" is corrected; right figures untouched', () => {
