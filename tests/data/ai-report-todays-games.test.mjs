@@ -143,10 +143,10 @@ test('player lines: only games that start later today', async () => {
 // 2026-12-29: experts' picks on Nikola Jokic and Donovan Mitchell were posted that day, but neither team played.
 test('player picks: a player without a line for a game today is dropped; names are matched loosely enough', async () => {
   const p = (team, sport = 'nfl', pick_type = 'prop') => ({ sport, team, pick_type, opponent: null, line: null, odds: null, units: null, capper_name: team, posted_at: '' });
-  const lines = ['Luka Dončić', 'Jabari Smith Jr.', 'Shai Gilgeous-Alexander', 'Stephen Curry', 'Josh Green'].map((player) => ({ sport: 'nfl', player }));
+  const lines = ['Luka Dončić', 'Jabari Smith Jr.', 'Shai Gilgeous-Alexander', 'Stephen Curry', 'Josh Green', 'Chris Paul', 'LeBron James', 'P.J. Washington'].map((player) => ({ sport: 'nfl', player }));
   const names = async (picks, l = lines) => (await quietly(() => collect.dropIdlePlayers({ picks, capperCount: 9 }, l))).picks.map((x) => x.team);
-  const stay = ['Luka Doncic', 'Jabari Smith', 'Shai Gilgeous Alexander over 31.5', 'S. Curry', 'STEPHEN CURRY', 'S.Curry over 4.5', 'LOCK S. Curry', 'Curry over 4.5', 'Detroit Lions'];
-  assert.deepEqual(await names([...stay, 'Nikola Jokic', 'Jalen Green', 'Seth Curry', 'Dallas Cowboys', ''].map((t) => p(t))), stay);
+  const stay = ['Luka Doncic', 'Jabari Smith', 'Shai Gilgeous Alexander over 31.5', 'S. Curry', 'STEPHEN CURRY', 'S.Curry over 4.5', 'LOCK S. Curry', 'Detroit Lions'];
+  assert.deepEqual(await names([...stay, 'Nikola Jokic', 'Jalen Green', 'Seth Curry', 'Dallas Cowboys', 'Paul George over 22.5', 'James Harden', 'Curry Smith', 'Washington Commanders over 20', ''].map((t) => p(t))), stay);
   // Not a player pick, or a sport without lines: never touched here.
   assert.deepEqual(await names([p('Dallas Cowboys', 'nfl', 'spread'), p('Dylan Raiola', 'ncaaf')]), ['Dallas Cowboys', 'Dylan Raiola']);
   assert.deepEqual(await names([p('Nikola Jokic')], []), ['Nikola Jokic'], 'the source failed: can not be checked');

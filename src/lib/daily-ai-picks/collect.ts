@@ -550,9 +550,8 @@ export async function dropIdlePlayers(
     return playing.get(p.sport)!.some((key) => {
       const [first, ...rest] = key.split(' ');
       return ` ${pick.join(' ')} `.includes(` ${key} `)
-        // "S. Curry", or the last name alone at the start ("Curry over 4.5").
-        || (rest.length > 0 && pick.some((w, i) => w === first[0] && pick.slice(i + 1, i + 1 + rest.length).join(' ') === rest.join(' ')))
-        || (rest.length > 0 && pick.slice(0, rest.length).join(' ') === rest.join(' '));
+        // "S. Curry". A last name alone proves nothing: "Paul George" is not Chris Paul.
+        || (rest.length > 0 && pick.some((w, i) => w === first[0] && pick.slice(i + 1, i + 1 + rest.length).join(' ') === rest.join(' ')));
     });
   };
   const unlisted = expertPicks.picks.filter((p) => p.pick_type === 'prop' && playing.has(p.sport) && !listed(p));
