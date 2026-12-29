@@ -155,6 +155,12 @@ async function collectPrizePicks(sports: string[]): Promise<PrizePicksProp[]> {
   return results.flat();
 }
 
+/** A line whose game starts later on this ET date. PrizePicks lists lines days ahead; no readable start time = left out. */
+export function startsLaterToday(startTime: string | undefined, today: string, now: number): boolean {
+  const start = Date.parse(startTime ?? '');
+  return Number.isFinite(start) && start > now && toEasternDate(new Date(start).toISOString()) === today;
+}
+
 async function collectPrizePicksLeague(sport: string, leagueId: number): Promise<PrizePicksProp[]> {
   try {
     const res = await fetch(`https://partner-api.prizepicks.com/projections?league_id=${leagueId}&per_page=250`, {
@@ -174,10 +180,11 @@ async function collectPrizePicksLeague(sport: string, leagueId: number): Promise
       }
     }
 
+    const today = getTodayET(), now = Date.now();
     const props: PrizePicksProp[] = [];
     for (const proj of (data.data || []) as Array<{ attributes?: Record<string, string>; relationships?: Record<string, { data?: { id?: string } }> }>) {
       const attrs = proj.attributes || {};
-      if (attrs.odds_type !== 'standard') continue;
+      if (attrs.odds_type !== 'standard' || !startsLaterToday(attrs.start_time, today, now)) continue;
 
       const playerId = proj.relationships?.new_player?.data?.id;
       const player = playerMap[playerId || ''] || { name: `ID:${playerId}`, team: '', position: '' };
@@ -405,7 +412,7 @@ async function collectKalshi(sports: string[]): Promise<KalshiMarket[]> {
       sportsSeries.map(async (series) => {
         const res = await fetch(
           `https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=${series}&status=open&limit=50`,
-          { headers: { 'Accept': 'application/json' } }
+          { headers: { 'Accept': 'application/json' }, cache: 'no-store' }
         );
         if (!res.ok) return [];
         const data = await res.json();

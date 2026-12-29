@@ -119,3 +119,23 @@ test('stored games fail or hang: what ESPN did answer is kept', async () => {
     assert.deepEqual(Object.keys(c.espnSchedule), ['nfl'], mode);
   }
 });
+
+// 2026-12-29: the report offered Joe Burrow and Nikola Jokic lines on a day neither played.
+test('player lines: only games that start later today', async () => {
+  const at = Date.parse('2026-12-29T15:20:00Z'), day = '2026-12-29'; // 10:20 AM ET
+  const keep = (t) => collect.startsLaterToday(t, day, at);
+  assert.equal(keep('2026-12-29T19:00:00.000-05:00'), true);
+  assert.equal(keep('2026-12-30T03:30:00Z'), true, '10:30 PM ET is still today');
+  assert.equal(keep('2026-12-30T19:00:00.000-05:00'), false, 'tomorrow');
+  assert.equal(keep('2027-01-03T13:00:00.000-05:00'), false, 'Sunday');
+  assert.equal(keep('2026-12-29T09:00:00.000-05:00'), false, 'already started');
+  for (const t of [undefined, '', 'soon']) assert.equal(keep(t), false);
+
+  const line = (id, start) => ({ attributes: { odds_type: 'standard', stat_type: 'Pass Yards', line_score: '280.5', start_time: start }, relationships: { new_player: { data: { id } } } });
+  harness().fetchRoutes.set('https://partner-api.prizepicks.com/', async (url) => Response.json(url.includes('league_id=9') ? {
+    included: [{ type: 'new_player', id: '1', attributes: { name: 'Today Player' } }, { type: 'new_player', id: '2', attributes: { name: 'Joe Burrow' } }],
+    data: [line('1', new Date(Date.now() + 60_000).toISOString()), line('2', new Date(Date.now() + 5 * 86400_000).toISOString())],
+  } : {}));
+  const c = await quietly(() => collect.collectAllData(now));
+  assert.deepEqual(c.prizePicks.map((p) => p.player), ['Today Player']);
+});
