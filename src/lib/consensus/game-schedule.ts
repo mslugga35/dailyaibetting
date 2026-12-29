@@ -408,13 +408,10 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     const isFuzzyMatch = !isExactMatch && [...sportGames].some(t => {
       const tClean = t.replace(/[^a-z0-9]/g, '');
       if (tClean.length < 4 || teamClean.length < 4 || standardizedClean.length < 4) return false;
-      const tSlice = tClean.slice(0, 4);
-      const teamSlice = teamClean.slice(0, 4);
-      const stdSlice = standardizedClean.slice(0, 4);
-      return tClean.includes(teamSlice) ||
-             teamClean.includes(tSlice) ||
-             tClean.includes(stdSlice) ||
-             standardizedClean.includes(tSlice);
+      // One whole name inside the other, never a 4-letter piece: "mont" (Montreal) sits in "Edmonton",
+      // which put an idle Oilers pick in the 2026-12-29 report. A schedule name that is only a city must
+      // not match the other team of that city, so it counts only at the end (the mascot).
+      return tClean.includes(teamClean) || tClean.includes(standardizedClean) || teamClean.endsWith(tClean);
     });
 
     const isCollegeSport = sport.includes('NCAA');

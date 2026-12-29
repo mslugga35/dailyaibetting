@@ -77,6 +77,48 @@ export interface ParlayIssue {
   excerpt: string;
 }
 
+type RecordIssue = (type: string, claimed: number, actual: number, excerpt: string) => ParlayIssue | null;
+
+/**
+ * Parlays written as a list, one leg per line ("2. **Florida -41.5 (-110)** → 1.91"), with the total below.
+ * 2026-12-29: ten such legs worth 475x were published as "~104x", and a +145 leg was multiplied as 1.45.
+ * When the total is wrong, the total, the American price and the payout are all replaced.
+ */
+function correctListedParlays(report: string, record: RecordIssue): string {
+  const toNumber = (s: string) => Number(s.replace(/,/g, ''));
+  return report.split(/(?=^#{1,4} )/m).map((section) => {
+    if (!/^#{1,4} .*parlay/i.test(section)) return section;
+    const legs = section.split('\n').filter((l) => /^\s*\d+\.\s/.test(l)).map((l) => {
+      const american = /(?:\(|est\.?\s*)(?:est\.?\s*)?([+-]\d{3,4})\b/i.exec(l)?.[1];
+      const listed = /→\s*\**(\d+\.\d+)\**x?\s*$/.exec(l)?.[1];
+      return { american: american ? americanToDecimal(american) : NaN, listed: listed ? Number(listed) : NaN };
+    });
+    if (legs.length < 2) return section;
+
+    let out = section;
+    let total = NaN;
+    const chain = /((?:\d+\.\d+\s*[×x]\s*)+\d+\.\d+)(\s*=\s*~?)([\d,]+(?:\.\d+)?)/.exec(section);
+    if (chain) {
+      const factors = chain[1].split(/[×x]/).map(Number);
+      if (factors.length !== legs.length) return section;
+      const fixed = factors.map((f, i) => (Number.isFinite(legs[i].american) && relError(f, legs[i].american) > TOLERANCE ? legs[i].american : f));
+      total = combineDecimal(fixed);
+      if (!record('listed-legs', toNumber(chain[3]), total, chain[0])) return section;
+      out = out.replace(chain[0], () => `${fixed.map((f) => f.toFixed(2)).join(' × ')}${chain[2]}${total.toFixed(2)}`);
+    } else {
+      const claim = /(combined(?:\s+decimal)?[^\d\n]*)([\d,]+(?:\.\d+)?)(x?)/i.exec(section);
+      const values = legs.map((l) => (Number.isFinite(l.american) ? l.american : l.listed));
+      if (!claim || !values.every((v) => Number.isFinite(v) && v > 1)) return section;
+      total = combineDecimal(values);
+      if (!record('listed-legs', toNumber(claim[2]), total, claim[0])) return section;
+      out = out.replace(claim[0], () => `${claim[1]}${total.toFixed(0)}${claim[3]}`);
+    }
+    return out
+      .replace(/(american[^+\-\n]*)[+-][\d,]+/i, (_, lead) => `${lead}${formatAmerican(decimalToAmerican(total))}`)
+      .replace(/(\$(\d+(?:\.\d+)?) bet\s*→[^$\n]*\$)[\d,]+(?:\.\d+)?/i, (_, lead, stake) => `${lead}${Math.round(Number(stake) * total)}`);
+  }).join('');
+}
+
 export function validateParlayMath(report: string): { issues: ParlayIssue[]; corrected: string } {
   const issues: ParlayIssue[] = [];
   let corrected = report;
@@ -95,6 +137,8 @@ export function validateParlayMath(report: string): { issues: ParlayIssue[]; cor
     issues.push(issue);
     return issue;
   };
+
+  corrected = correctListedParlays(corrected, record);
 
   // The report is markdown, so figures are routinely wrapped in ** or *.
   // Every pattern below has to survive "≈ **+150 to +250**".

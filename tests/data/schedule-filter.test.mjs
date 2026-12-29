@@ -76,3 +76,24 @@ test('college picks with betting text, rank or opponent keep their own school, o
     for (const school of ['Duke State', 'Alabama State', 'North Alabama', 'Texas']) assert.deepEqual(await kept(forms(school)), [0, 0], school);
   } finally { Date.now = realNow; }
 });
+
+// 2026-12-29: an idle Edmonton Oilers pick passed because Montreal played ("mont" is in "Edmonton").
+test('NHL slate of 2026-12-29: the 22 teams that play pass, the 10 idle ones do not, by full name and by mascot', async () => {
+  setup({ env: { NEXT_PUBLIC_SUPABASE_URL: 'https://stub.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'stub' } });
+  const realNow = Date.now;
+  const at = realNow() + 24 * 3600_000; Date.now = () => at; // past the 30 min cache of every test above
+  try {
+    const slate = [['Columbus Blue Jackets', 'Montréal Canadiens'], ['Dallas Stars', 'Ottawa Senators'], ['Nashville Predators', 'Tampa Bay Lightning'], ['Detroit Red Wings', 'New York Rangers'],
+      ['Carolina Hurricanes', 'Pittsburgh Penguins'], ['Vegas Golden Knights', 'Chicago Blackhawks'], ['San Jose Sharks', 'Calgary Flames'], ['St Louis Blues', 'Colorado Avalanche'],
+      ['New Jersey Devils', 'Utah Mammoth'], ['Philadelphia Flyers', 'Seattle Kraken'], ['Toronto Maple Leafs', 'Anaheim Ducks']];
+    const idle = ['Edmonton Oilers', 'New York Islanders', 'Los Angeles Kings', 'Boston Bruins', 'Buffalo Sabres', 'Florida Panthers', 'Minnesota Wild', 'Vancouver Canucks', 'Washington Capitals', 'Winnipeg Jets'];
+    harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('denied', { status: 403 }));
+    harness().db.seed('hb_games', slate.map(([away_team, home_team]) => ({ sport: 'icehockey_nhl', away_team, home_team, commence_time: `${getTodayET()}T20:00:00Z` })));
+    const mascot = (t) => t.replace(/^(New York|New Jersey|San Jose|Los Angeles|Tampa Bay|St Louis|\S+) /, '');
+    for (const form of [(t) => t, mascot]) {
+      const all = [...slate.flat(), ...idle].map(form);
+      const { filtered } = await quietly(() => filterToTodaysGamesAsync(all.map((team) => ({ sport: 'NHL', team }))));
+      assert.deepEqual(filtered.map((p) => p.team), slate.flat().map(form));
+    }
+  } finally { Date.now = realNow; }
+});

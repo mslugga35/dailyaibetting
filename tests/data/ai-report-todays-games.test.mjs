@@ -139,3 +139,17 @@ test('player lines: only games that start later today', async () => {
   const c = await quietly(() => collect.collectAllData(now));
   assert.deepEqual(c.prizePicks.map((p) => p.player), ['Today Player']);
 });
+
+// 2026-12-29, as published: 10 legs worth 475x shown as 104x, and a +145 leg multiplied as 1.45.
+test('parlays listed one leg per line: total, price and payout are corrected; a right one is untouched', async () => {
+  const { validateParlayMath } = await import('../../src/lib/daily-ai-picks/parlay-math.ts');
+  const legs = ['est. -180) → 1.56', '-110) → 1.91', '-110) → 1.91', '-110) → 1.91'].map((l, i) => `${i + 1}. **Team ${i} ML** (${l}`);
+  const ten = ['## 10-LEG HIGH-PROBABILITY PARLAY ($2 stake)', ...legs, ...[1.91, 1.87, 1.87, 1.87, 1.87, 1.87].map((d, i) => `${i + 5}. **Player ${i} OVER 34.5** → ${d}`), '', '- **Combined decimal: ~104x**', '- **American: approx. +10,300**', '- **$2 bet → ~$208 potential return**', ''].join('\n');
+  const a = validateParlayMath(ten);
+  assert.equal(a.issues.length, 1);
+  assert.match(a.corrected, /Combined decimal: ~47\dx/); assert.match(a.corrected, /approx\. \+47\d\d\d/); assert.match(a.corrected, /\$2 bet → ~\$9[45]\d /); assert.ok(!/104|10,300|208/.test(a.corrected));
+  const five = ['## 5-LEG LONG-SHOT PARLAY', '1. **Oilers ML** — est. +145', '2. **Wildcats -15.5 (-110)**', '3. **A OVER 94.5**', '4. **B OVER 6.5**', '5. **C OVER 272.5**', '- Decimal combo: **1.45 × 1.91 × 2.00 × 1.87 × 2.00 = ~20.8**', '- **American odds: approx. +1980**', '- **$2 bet → ~$42 potential return**', ''].join('\n');
+  const b = validateParlayMath(five).corrected;
+  assert.match(b, /2\.45 × 1\.91 × 2\.00 × 1\.87 × 2\.00 = ~35\.0/); assert.match(b, /approx\. \+3400/); assert.match(b, /\$2 bet → ~\$70 /);
+  for (const right of [ten.replace('104x', '475x').replace('10,300', '47,400').replace('$208', '$950'), '## BEST 2-LEG PARLAY\n- CAR ML → **1.56**\n- **Combined: 1.56 × 1.91 = 2.98 → +198 American**\n']) assert.equal(validateParlayMath(right).corrected, right);
+});
