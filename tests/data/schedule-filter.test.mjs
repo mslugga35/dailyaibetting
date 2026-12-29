@@ -138,7 +138,7 @@ test('matchup picks: every pair of a slate passes in every spelling, a pair of i
 // Final review of 63d177a1: a tag or qualifier that was not on a list dropped teams that play.
 test('words around the team never decide: every pro team is named in every wrapping, and only that team', async () => {
   const { teamMappings } = await import('../../src/lib/consensus/team-mappings.ts');
-  const wraps = ['LOCK x', 'Live bet x', 'CASH x', 'POTD: x', 'MAX BET x', 'Lock: x', 'x 1P ML', 'x 3-way', 'x OT', "x pk'em", 'x to cover', 'x-3.5', 'x -3½ -110 at PlayMGM', 'x first 5 ML', 'Over 6 x', 'x wins', 'x 60 min'];
+  const wraps = ['LOCK x', 'Live bet x', 'CASH x', 'POTD: x', 'MAX BET x', 'Lock: x', "x's ML", 'x 1P ML', 'x 3-way', 'x OT', "x pk'em", 'x to cover', 'x-3.5', 'x -3½ -110 at PlayMGM', 'x first 5 ML', 'Over 6 x', 'x wins', 'x 60 min'];
   for (const sport of ['MLB', 'NBA', 'NFL', 'NHL']) for (const [team, names] of Object.entries(teamMappings[sport])) for (const name of names.filter((n) => n.replace(/[^a-z0-9]/gi, '').length > 3)) for (const w of wraps) {
     assert.deepEqual(namedTeams(w.replace('x', name), sport), [team], `${sport} ${w.replace('x', name)}`);
   }

@@ -147,12 +147,15 @@ export const PRIZEPICKS_LEAGUES: Partial<Record<TrackedSport, number>> = {
   mlb: 2, nba: 7, nhl: 8, nfl: 9,
 };
 
-async function collectPrizePicks(sports: string[]): Promise<PrizePicksProp[]> {
+/** lines = the standard lines the report shows; players = everyone with any line today (many have only "demon" or "goblin" ones). */
+interface PlayerLines { lines: PrizePicksProp[]; players: Array<Pick<PrizePicksProp, 'sport' | 'player'>> }
+
+async function collectPrizePicks(sports: string[]): Promise<PlayerLines> {
   const leagues = sports
     .map((s) => [s, PRIZEPICKS_LEAGUES[s as TrackedSport]] as const)
     .filter((e): e is readonly [string, number] => typeof e[1] === 'number');
   const results = await Promise.all(leagues.map(([sport, id]) => collectPrizePicksLeague(sport, id)));
-  return results.flat();
+  return { lines: results.flatMap((r) => r.lines), players: results.flatMap((r) => r.players) };
 }
 
 /** A line whose game starts later on this ET date. PrizePicks lists lines days ahead; no readable start time = left out. */
@@ -161,12 +164,12 @@ export function startsLaterToday(startTime: string | undefined, today: string, n
   return Number.isFinite(start) && start > now && toEasternDate(new Date(start).toISOString()) === today;
 }
 
-async function collectPrizePicksLeague(sport: string, leagueId: number): Promise<PrizePicksProp[]> {
+async function collectPrizePicksLeague(sport: string, leagueId: number): Promise<PlayerLines> {
   try {
     const res = await fetch(`https://partner-api.prizepicks.com/projections?league_id=${leagueId}&per_page=250`, {
       cache: 'no-store', // see collectESPN
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { lines: [], players: [] };
     const data = await res.json();
 
     const playerMap: Record<string, { name: string; team: string; position: string }> = {};
@@ -181,13 +184,15 @@ async function collectPrizePicksLeague(sport: string, leagueId: number): Promise
     }
 
     const today = getTodayET(), now = Date.now();
-    const props: PrizePicksProp[] = [];
+    const props: PrizePicksProp[] = [], players = new Set<string>();
     for (const proj of (data.data || []) as Array<{ attributes?: Record<string, string>; relationships?: Record<string, { data?: { id?: string } }> }>) {
       const attrs = proj.attributes || {};
-      if (attrs.odds_type !== 'standard' || !startsLaterToday(attrs.start_time, today, now)) continue;
+      if (!startsLaterToday(attrs.start_time, today, now)) continue;
 
       const playerId = proj.relationships?.new_player?.data?.id;
       const player = playerMap[playerId || ''] || { name: `ID:${playerId}`, team: '', position: '' };
+      players.add(player.name);
+      if (attrs.odds_type !== 'standard') continue;
 
       props.push({
         sport,
@@ -199,9 +204,9 @@ async function collectPrizePicksLeague(sport: string, leagueId: number): Promise
         startTime: attrs.start_time || '',
       });
     }
-    return props;
+    return { lines: props, players: [...players].map((player) => ({ sport, player })) };
   } catch {
-    return [];
+    return { lines: [], players: [] };
   }
 }
 
@@ -523,8 +528,8 @@ async function keepTodaysPicks(expertPicks: ReportContext['expertPicks']): Promi
   return { picks, capperCount: new Set(picks.map((p) => p.capper_name)).size };
 }
 
-/** "Luka Dončić" = "Luka Doncic", "Jabari Smith Jr." = "Jabari Smith". */
-const playerKey = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f.'’]/g, '').toLowerCase()
+/** "Luka Dončić" = "Luka Doncic", "Jabari Smith Jr." = "Jabari Smith", "S.Curry" = "S. Curry". */
+const playerKey = (name: string) => name.normalize('NFD').replace(/\b([a-z])\.(?=[a-z]{2})/gi, '$1 ').replace(/[\u0300-\u036f.'’]/g, '').toLowerCase()
   .replace(/[^a-z0-9]+/g, ' ').replace(/ (jr|sr|ii|iii|iv)(?= |$)/g, '').trim();
 
 /**
@@ -545,7 +550,9 @@ export async function dropIdlePlayers(
     return playing.get(p.sport)!.some((key) => {
       const [first, ...rest] = key.split(' ');
       return ` ${pick.join(' ')} `.includes(` ${key} `)
-        || (rest.length > 0 && pick[0] === first[0] && pick.slice(1, 1 + rest.length).join(' ') === rest.join(' ')); // "S. Curry"
+        // "S. Curry", or the last name alone at the start ("Curry over 4.5").
+        || (rest.length > 0 && pick.some((w, i) => w === first[0] && pick.slice(i + 1, i + 1 + rest.length).join(' ') === rest.join(' ')))
+        || (rest.length > 0 && pick.slice(0, rest.length).join(' ') === rest.join(' '));
     });
   };
   const unlisted = expertPicks.picks.filter((p) => p.pick_type === 'prop' && playing.has(p.sport) && !listed(p));
@@ -591,8 +598,8 @@ export async function collectAllData(now: Date = new Date()): Promise<ReportCont
   const inSeason = season.inSeason;
 
   // Phase 2: sport-specific sources, only for sports that are in season.
-  const [prizePicks, mlbSchedule, kalshi] = await Promise.all([
-    withTimeout(collectPrizePicks(inSeason), 15000, []),
+  const [{ lines: prizePicks, players }, mlbSchedule, kalshi] = await Promise.all([
+    withTimeout(collectPrizePicks(inSeason), 15000, { lines: [], players: [] }),
     inSeason.includes('mlb') ? withTimeout(collectMLBSchedule(), 15000, []) : Promise.resolve([] as MLBGame[]),
     withTimeout(collectKalshi(inSeason), 20000, []),
   ]);
@@ -606,7 +613,7 @@ export async function collectAllData(now: Date = new Date()): Promise<ReportCont
       weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
       timeZone: 'America/New_York',
     }),
-    expertPicks: await dropIdlePlayers(filterPicksToSeason(rawPicks, inSeason), prizePicks),
+    expertPicks: await dropIdlePlayers(filterPicksToSeason(rawPicks, inSeason), players),
     sharedConsensus,
     prizePicks,
     mlbSchedule,

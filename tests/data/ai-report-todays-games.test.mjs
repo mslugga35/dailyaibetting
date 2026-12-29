@@ -145,11 +145,20 @@ test('player picks: a player without a line for a game today is dropped; names a
   const p = (team, sport = 'nfl', pick_type = 'prop') => ({ sport, team, pick_type, opponent: null, line: null, odds: null, units: null, capper_name: team, posted_at: '' });
   const lines = ['Luka Dončić', 'Jabari Smith Jr.', 'Shai Gilgeous-Alexander', 'Stephen Curry', 'Josh Green'].map((player) => ({ sport: 'nfl', player }));
   const names = async (picks, l = lines) => (await quietly(() => collect.dropIdlePlayers({ picks, capperCount: 9 }, l))).picks.map((x) => x.team);
-  const stay = ['Luka Doncic', 'Jabari Smith', 'Shai Gilgeous Alexander over 31.5', 'S. Curry', 'STEPHEN CURRY', 'Detroit Lions'];
+  const stay = ['Luka Doncic', 'Jabari Smith', 'Shai Gilgeous Alexander over 31.5', 'S. Curry', 'STEPHEN CURRY', 'S.Curry over 4.5', 'LOCK S. Curry', 'Curry over 4.5', 'Detroit Lions'];
   assert.deepEqual(await names([...stay, 'Nikola Jokic', 'Jalen Green', 'Seth Curry', 'Dallas Cowboys', ''].map((t) => p(t))), stay);
   // Not a player pick, or a sport without lines: never touched here.
   assert.deepEqual(await names([p('Dallas Cowboys', 'nfl', 'spread'), p('Dylan Raiola', 'ncaaf')]), ['Dallas Cowboys', 'Dylan Raiola']);
   assert.deepEqual(await names([p('Nikola Jokic')], []), ['Nikola Jokic'], 'the source failed: can not be checked');
+  // Final review: 45% of that night's NHL players had only "demon" lines. They count as playing; only standard lines are shown.
+  const proj = (id, odds_type, days = 0) => ({ attributes: { odds_type, stat_type: 'Rec Yards', line_score: '80.5', start_time: new Date(Date.now() + 60_000 + days * 86400_000).toISOString() }, relationships: { new_player: { data: { id } } } });
+  harness().fetchRoutes.set('https://partner-api.prizepicks.com/', async (url) => Response.json(url.includes('league_id=9') ? {
+    included: ['Std Player', 'Demon Player', 'Next Week'].map((name, i) => ({ type: 'new_player', id: String(i), attributes: { name } })), data: [proj('0', 'standard'), proj('1', 'demon'), proj('2', 'standard', 5)] } : {}));
+  harness().db.seed('hb_cappers', [{ id: 'c1', name: 'Hank' }]);
+  harness().db.seed('hb_picks', ['Std Player', 'Demon Player', 'Next Week'].map((team) => ({ ...p(team), capper_id: 'c1', posted_at: `${today}T15:00:00+00:00` })));
+  const c = await quietly(() => collect.collectAllData(now));
+  assert.deepEqual(c.expertPicks.picks.map((x) => x.team).sort(), ['Demon Player', 'Std Player']);
+  assert.deepEqual(c.prizePicks.map((x) => x.player), ['Std Player']);
   const all = { picks: [p('Luka Doncic')], capperCount: 1 };
   assert.equal(await collect.dropIdlePlayers(all, lines), all);
 });

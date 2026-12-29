@@ -114,7 +114,7 @@ const MORE_NAMES: Record<string, Record<string, string[]>> = {
   },
 };
 
-const plainWords = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+const plainWords = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/([a-z]{3})['’]s\b/gi, '$1').replace(/['’]/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
 
 /**
  * The pro teams a pick names, wherever they stand in the text ("LOCK Rangers", "Lakers-3.5", "Rangers 1P ML").
