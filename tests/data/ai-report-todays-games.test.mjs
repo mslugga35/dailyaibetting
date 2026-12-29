@@ -140,6 +140,20 @@ test('player lines: only games that start later today', async () => {
   assert.deepEqual(c.prizePicks.map((p) => p.player), ['Today Player']);
 });
 
+// 2026-12-29: experts' picks on Nikola Jokic and Donovan Mitchell were posted that day, but neither team played.
+test('player picks: a player without a line for a game today is dropped; names are matched loosely enough', async () => {
+  const p = (team, sport = 'nfl', pick_type = 'prop') => ({ sport, team, pick_type, opponent: null, line: null, odds: null, units: null, capper_name: team, posted_at: '' });
+  const lines = ['Luka Dončić', 'Jabari Smith Jr.', 'Shai Gilgeous-Alexander', 'Stephen Curry', 'Josh Green'].map((player) => ({ sport: 'nfl', player }));
+  const names = async (picks, l = lines) => (await quietly(() => collect.dropIdlePlayers({ picks, capperCount: 9 }, l))).picks.map((x) => x.team);
+  const stay = ['Luka Doncic', 'Jabari Smith', 'Shai Gilgeous Alexander over 31.5', 'S. Curry', 'STEPHEN CURRY', 'Detroit Lions'];
+  assert.deepEqual(await names([...stay, 'Nikola Jokic', 'Jalen Green', 'Seth Curry', 'Dallas Cowboys', ''].map((t) => p(t))), stay);
+  // Not a player pick, or a sport without lines: never touched here.
+  assert.deepEqual(await names([p('Dallas Cowboys', 'nfl', 'spread'), p('Dylan Raiola', 'ncaaf')]), ['Dallas Cowboys', 'Dylan Raiola']);
+  assert.deepEqual(await names([p('Nikola Jokic')], []), ['Nikola Jokic'], 'the source failed: can not be checked');
+  const all = { picks: [p('Luka Doncic')], capperCount: 1 };
+  assert.equal(await collect.dropIdlePlayers(all, lines), all);
+});
+
 // 2026-12-29, as published: 10 legs worth 475x shown as 104x, and a +145 leg multiplied as 1.45.
 test('parlays listed one leg per line: total, price and payout are corrected; a right one is untouched', async () => {
   const { validateParlayMath } = await import('../../src/lib/daily-ai-picks/parlay-math.ts');

@@ -12,7 +12,7 @@
  * @module lib/consensus/game-schedule
  */
 
-import { collegeKey, collegeWithoutMascot, isListedCollege, pickCollegeKey, standardizeTeamName } from './team-mappings';
+import { collegeKey, collegeWithoutMascot, isListedCollege, pickCollegeKey, standardizeTeamName, teamMappings } from './team-mappings';
 import { getTodayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient } from '@supabase/supabase-js';
@@ -91,6 +91,58 @@ function namesTeam(pick: string[], listed: string[]): boolean {
 }
 
 const isCollege = (sport: string) => sport.startsWith('NCAA');
+
+/** Names the shared team table does not list. A city with two teams is listed for both. */
+const MORE_NAMES: Record<string, Record<string, string[]>> = {
+  MLB: {
+    Phillies: ['Philly'], Reds: ['Cincy'], Diamondbacks: ['Zona'], 'Red Sox': ['Sox'], 'White Sox': ['Sox', 'Chicago', 'CHI'], Cubs: ['Chicago', 'CHI'],
+    Yankees: ['New York', 'NY'], Mets: ['New York', 'NY'], Dodgers: ['Los Angeles', 'LA'], Angels: ['Los Angeles', 'LA'],
+  },
+  NBA: { '76ers': ['Philly'], Lakers: ['Los Angeles', 'LA'], Clippers: ['Los Angeles', 'LA'] },
+  NFL: {
+    Eagles: ['Philly'], Bengals: ['Cincy'], Cardinals: ['Zona'], 'Giants (NFL)': ['New York', 'NY'], 'Jets (NFL)': ['New York', 'NY'],
+    Rams: ['Los Angeles', 'LA'], Chargers: ['Los Angeles', 'LA'],
+  },
+  NHL: {
+    Ducks: ['Anaheim'], 'Utah Hockey Club': ['Utah', 'Mammoth', 'UTA'], Bruins: ['Boston', 'BOS'], Sabres: ['Buffalo'], Hurricanes: ['Carolina', 'Canes', 'CAR'],
+    Blackhawks: ['Chicago', 'Hawks', 'CHI'], Avalanche: ['Colorado', 'Avs', 'COL'], 'Blue Jackets': ['Columbus', 'Jackets'], Stars: ['Dallas', 'DAL'],
+    'Red Wings': ['Detroit', 'Wings', 'DET'], 'Panthers (NHL)': ['Florida'], Kings: ['Los Angeles', 'LA'], Wild: ['Minnesota', 'MIN'], Canadiens: ['MON'],
+    Predators: ['Preds'], Devils: ['New Jersey', 'NJ'], Islanders: ['New York', 'NY', 'Isles'], 'Rangers (NHL)': ['Rangers', 'New York', 'NY'], Senators: ['Sens'],
+    Flyers: ['Philadelphia', 'Philly', 'PHI'], Penguins: ['Pittsburgh', 'PIT'], Sharks: ['San Jose', 'SJ'], Kraken: ['Seattle', 'SEA'], Blues: ['St Louis', 'STL'],
+    Lightning: ['Tampa Bay', 'Tampa', 'TB'], 'Maple Leafs': ['Toronto', 'TOR'], Canucks: ['Nucks'], 'Golden Knights': ['Vegas', 'Las Vegas', 'Knights'],
+    Capitals: ['Washington', 'WAS', 'WSH'], 'Jets (NHL)': ['Jets', 'Winnipeg'],
+  },
+};
+
+const plainWords = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+
+/**
+ * The pro teams a pick names, wherever they stand in the text ("LOCK Rangers", "Lakers-3.5", "Rangers 1P ML").
+ * Whole words only. A 1-3 letter code ("PHI") counts only in capitals, and only when no longer name is there.
+ * A shared city belongs to the team named with it: "New York Rangers" is not the Islanders.
+ */
+export function namedTeams(text: string, sport: string): string[] {
+  const words = plainWords(text), lower = words.map((w) => w.toLowerCase());
+  const long: Array<{ team: string; name: string; from: number; to: number }> = [], codes = new Set<string>();
+  const cities = new Map<string, Set<string>>(); // name -> the teams that carry it
+  for (const [team, names] of Object.entries(teamMappings[sport] ?? {})) {
+    for (const name of [...names, ...(MORE_NAMES[sport]?.[team] ?? [])]) {
+      const parts = plainWords(name), code = parts.join('').length <= 3;
+      const want = code ? parts.map((w) => w.toUpperCase()) : parts.map((w) => w.toLowerCase());
+      const have = code ? words : lower;
+      if (!want.length) continue;
+      const key = want.join(' ');
+      cities.set(key, (cities.get(key) ?? new Set()).add(team));
+      have.forEach((_, i) => {
+        if (!want.every((w, k) => have[i + k] === w)) return;
+        if (code) codes.add(team); else long.push({ team, name: key, from: i, to: i + want.length });
+      });
+    }
+  }
+  const names = long.filter((a) => !long.some((b) => b.team !== a.team && b.name !== a.name
+    && (cities.get(a.name)!.has(b.team) || (b.from <= a.from && b.to >= a.to))));
+  return [...new Set(long.length ? names.map((n) => n.team) : codes)];
+}
 
 /**
  * Exact-match keys for one sport's games. Pro: names as listed plus our standard form. College:
@@ -358,6 +410,9 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
   const nflHasGames = (gamesCache.games.get('NFL')?.size || 0) > 0;
 
   const keysBySport = new Map([...gamesCache.games].map(([sport, names]) => [sport, matchKeys(sport, names)]));
+  // A listed name that fits two teams proves neither ("New York"): left out.
+  const playingBySport = new Map([...gamesCache.games].filter(([sport]) => !isCollege(sport)).map(([sport, names]) => (
+    [sport, new Set([...names].map((n) => namedTeams(n, sport)).filter((t) => t.length === 1).flat())])));
 
   for (const pick of picks) {
     const team = pick.standardizedTeam || pick.team || '';
@@ -432,12 +487,14 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     // A total can name the matchup ("Hawks/Celtics over 220"): one listed side is enough.
     const sides = team.replace(/\s+o\/u\b.*$/i, '').split(/\s*[/@]\s*|\s+(?:vs?\.?|at)\s+/i).map(teamWords)
       .map((words) => (sport === 'NHL' ? words.map((w) => (w === 'hawks' ? 'blackhawks' : w)) : words));
-    const isFuzzyMatch = !isExactMatch && [...sportGames].some(t => {
+    // The pick names a team we know: that team plays today or it does not. Words around the name don't matter.
+    const named = isCollege(sport) ? [] : namedTeams(team, sport);
+    const isFuzzyMatch = !isExactMatch && (named.length > 0 ? named.some((t) => playingBySport.get(sport)?.has(t)) : [...sportGames].some(t => {
       // Whole words, never a piece of a name: "mont" (Montreal) sits in "Edmonton", which put an idle
       // Oilers pick in the 2026-12-29 report.
       const listed = teamWords(t);
       return sides.some((side) => namesTeam(side, listed));
-    });
+    }));
 
     const isCollegeSport = sport.includes('NCAA');
     const hasComprehensiveData = sportGames.size >= 20;

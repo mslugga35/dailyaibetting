@@ -5,7 +5,13 @@ import { setup, harness, quietly } from '../harness/helpers.mjs';
 
 const { normalizePicks } = await import('../../src/lib/consensus/consensus-builder.ts');
 const { getTodayET } = await import('../../src/lib/utils/date.ts');
-const { filterToTodaysGamesAsync, teamWords } = await import('../../src/lib/consensus/game-schedule.ts');
+const { filterToTodaysGamesAsync, teamWords, namedTeams } = await import('../../src/lib/consensus/game-schedule.ts');
+
+/** One league per line: NBA, NFL, NHL, MLB. */
+const PRO_TEAMS = `Atlanta Hawks|Boston Celtics|Brooklyn Nets|Charlotte Hornets|Chicago Bulls|Cleveland Cavaliers|Dallas Mavericks|Denver Nuggets|Detroit Pistons|Golden State Warriors|Houston Rockets|Indiana Pacers|Los Angeles Clippers|Los Angeles Lakers|Memphis Grizzlies|Miami Heat|Milwaukee Bucks|Minnesota Timberwolves|New Orleans Pelicans|New York Knicks|Oklahoma City Thunder|Orlando Magic|Philadelphia 76ers|Phoenix Suns|Portland Trail Blazers|Sacramento Kings|San Antonio Spurs|Toronto Raptors|Utah Jazz|Washington Wizards
+Arizona Cardinals|Atlanta Falcons|Baltimore Ravens|Buffalo Bills|Carolina Panthers|Chicago Bears|Cincinnati Bengals|Cleveland Browns|Dallas Cowboys|Denver Broncos|Detroit Lions|Green Bay Packers|Houston Texans|Indianapolis Colts|Jacksonville Jaguars|Kansas City Chiefs|Las Vegas Raiders|Los Angeles Chargers|Los Angeles Rams|Miami Dolphins|Minnesota Vikings|New England Patriots|New Orleans Saints|New York Giants|New York Jets|Philadelphia Eagles|Pittsburgh Steelers|San Francisco 49ers|Seattle Seahawks|Tampa Bay Buccaneers|Tennessee Titans|Washington Commanders
+Anaheim Ducks|Boston Bruins|Buffalo Sabres|Calgary Flames|Carolina Hurricanes|Chicago Blackhawks|Colorado Avalanche|Columbus Blue Jackets|Dallas Stars|Detroit Red Wings|Edmonton Oilers|Florida Panthers|Los Angeles Kings|Minnesota Wild|Montreal Canadiens|Nashville Predators|New Jersey Devils|New York Islanders|New York Rangers|Ottawa Senators|Philadelphia Flyers|Pittsburgh Penguins|San Jose Sharks|Seattle Kraken|St Louis Blues|Tampa Bay Lightning|Toronto Maple Leafs|Utah Mammoth|Vancouver Canucks|Vegas Golden Knights|Washington Capitals|Winnipeg Jets
+Arizona Diamondbacks|Atlanta Braves|Baltimore Orioles|Boston Red Sox|Chicago Cubs|Chicago White Sox|Cincinnati Reds|Cleveland Guardians|Colorado Rockies|Detroit Tigers|Houston Astros|Kansas City Royals|Los Angeles Angels|Los Angeles Dodgers|Miami Marlins|Milwaukee Brewers|Minnesota Twins|New York Mets|New York Yankees|Athletics|Philadelphia Phillies|Pittsburgh Pirates|San Diego Padres|San Francisco Giants|Seattle Mariners|St Louis Cardinals|Tampa Bay Rays|Texas Rangers|Toronto Blue Jays|Washington Nationals`;
 
 const game = (away, home) => ({ date: new Date().toISOString(), competitions: [{ competitors: [home, away].map((displayName) => (
   { team: { displayName, location: displayName.split(' ').slice(0, -1).join(' '), shortDisplayName: displayName.split(' ').pop(), abbreviation: displayName.slice(0, 3).toUpperCase() } })) }] });
@@ -129,12 +135,49 @@ test('matchup picks: every pair of a slate passes in every spelling, a pair of i
   } finally { Date.now = realNow; }
 });
 
+// Final review of 63d177a1: a tag or qualifier that was not on a list dropped teams that play.
+test('words around the team never decide: every pro team is named in every wrapping, and only that team', async () => {
+  const { teamMappings } = await import('../../src/lib/consensus/team-mappings.ts');
+  const wraps = ['LOCK x', 'Live bet x', 'CASH x', 'POTD: x', 'MAX BET x', 'Lock: x', 'x 1P ML', 'x 3-way', 'x OT', "x pk'em", 'x to cover', 'x-3.5', 'x -3½ -110 at PlayMGM', 'x first 5 ML', 'Over 6 x', 'x wins', 'x 60 min'];
+  for (const sport of ['MLB', 'NBA', 'NFL', 'NHL']) for (const [team, names] of Object.entries(teamMappings[sport])) for (const name of names.filter((n) => n.replace(/[^a-z0-9]/gi, '').length > 3)) for (const w of wraps) {
+    assert.deepEqual(namedTeams(w.replace('x', name), sport), [team], `${sport} ${w.replace('x', name)}`);
+  }
+  // Full name, nickname and city of all 124: one team each, except the cities with two.
+  const slates = { NBA: 0, NFL: 1, NHL: 2, MLB: 3 }, two = new Set(['new york', 'los angeles', 'la', 'chicago']);
+  for (const [sport, n] of Object.entries(slates)) for (const full of PRO_TEAMS.split('\n')[n].split('|')) {
+    const nick = /(Red Sox|White Sox|Blue Jays|Blue Jackets|Red Wings|Maple Leafs|Golden Knights|Trail Blazers|\S+)$/.exec(full)[1], city = full.slice(0, -nick.length).trim();
+    const [team, ...others] = namedTeams(full, sport);
+    assert.ok(team && others.length === 0, `${sport} ${full}`);
+    for (const w of wraps) {
+      assert.deepEqual(namedTeams(w.replace('x', full), sport), [team], w.replace('x', full));
+      assert.deepEqual(namedTeams(w.replace('x', nick), sport), [team], w.replace('x', nick));
+      if (city) { const c = namedTeams(w.replace('x', city), sport); assert.ok(c.includes(team) && (c.length === 1 || two.has(city.toLowerCase())), `${sport} ${w.replace('x', city)}: ${c}`); }
+    }
+  }
+  for (const text of ['Lakers-76ers over 220', 'Lakers 76ers u220', 'LA Lakers @ Philly', 'Los Angeles Lakers vs. Philadelphia 76ers ML']) assert.deepEqual(namedTeams(text, 'NBA').sort(), ['76ers', 'Lakers'], text);
+  assert.deepEqual(namedTeams('New York', 'NHL').sort(), ['Islanders', 'Rangers (NHL)']);
+  assert.deepEqual(namedTeams('Rangers/Islanders over 6', 'NHL').sort(), ['Islanders', 'Rangers (NHL)']);
+  assert.deepEqual(namedTeams('PHI -3', 'NBA'), ['76ers']);
+  assert.deepEqual(namedTeams('no as in min over 220', 'NBA'), []);
+  assert.deepEqual(namedTeams('Over 220', 'NBA'), []);
+
+  setup({ env: { NEXT_PUBLIC_SUPABASE_URL: 'https://stub.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'stub' } });
+  const realNow = Date.now, at = realNow() + 96 * 3600_000; Date.now = () => at;
+  try {
+    harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('denied', { status: 403 }));
+    harness().db.seed('hb_games', [['icehockey_nhl', 'Detroit Red Wings', 'New York Rangers'], ['icehockey_nhl', 'Utah Mammoth', 'Montréal Canadiens'], ['basketball_nba', 'Los Angeles Lakers', 'Philadelphia 76ers']]
+      .map(([sport, away_team, home_team]) => ({ sport, away_team, home_team, commence_time: `${getTodayET()}T20:00:00Z` })));
+    const run = async (sport, list) => (await quietly(() => filterToTodaysGamesAsync(list.map((team) => ({ sport, team }))))).filtered.map((p) => p.team);
+    const play = ['LOCK Red Wings', 'LOCK Rangers', 'Rangers 1P ML', 'Rangers 3-way', 'Over 6 Rangers', 'LOCK Mammoth', 'Utah ML', 'CASH Detroit', 'Live bet Montreal', 'Wings', 'NY Rangers', 'New York Rangers PL'];
+    assert.deepEqual(await run('NHL', [...play, 'LOCK Oilers', 'CASH Edmonton', 'New York Islanders', 'LOCK Islanders', 'Oilers-1.5', 'MAX BET Boston']), play);
+    const nba = ['Lakers-3.5', 'Lakers-76ers over 220', 'Philly ML', 'LA Lakers', 'LOCK Sixers'];
+    assert.deepEqual(await run('NBA', [...nba, 'LA Clippers', 'LOCK Nets', 'Denver-4', 'Nuggets/Celtics over 220']), nba);
+  } finally { Date.now = realNow; }
+});
+
 // "win" once cut "Detroit Red Wings" to "detroit red": no betting word may cut a team name, in any league.
 test('every pro team: the name is never cut, and betting text after it always is', () => {
-  const teams = `Atlanta Hawks|Boston Celtics|Brooklyn Nets|Charlotte Hornets|Chicago Bulls|Cleveland Cavaliers|Dallas Mavericks|Denver Nuggets|Detroit Pistons|Golden State Warriors|Houston Rockets|Indiana Pacers|Los Angeles Clippers|Los Angeles Lakers|Memphis Grizzlies|Miami Heat|Milwaukee Bucks|Minnesota Timberwolves|New Orleans Pelicans|New York Knicks|Oklahoma City Thunder|Orlando Magic|Philadelphia 76ers|Phoenix Suns|Portland Trail Blazers|Sacramento Kings|San Antonio Spurs|Toronto Raptors|Utah Jazz|Washington Wizards
-Arizona Cardinals|Atlanta Falcons|Baltimore Ravens|Buffalo Bills|Carolina Panthers|Chicago Bears|Cincinnati Bengals|Cleveland Browns|Dallas Cowboys|Denver Broncos|Detroit Lions|Green Bay Packers|Houston Texans|Indianapolis Colts|Jacksonville Jaguars|Kansas City Chiefs|Las Vegas Raiders|Los Angeles Chargers|Los Angeles Rams|Miami Dolphins|Minnesota Vikings|New England Patriots|New Orleans Saints|New York Giants|New York Jets|Philadelphia Eagles|Pittsburgh Steelers|San Francisco 49ers|Seattle Seahawks|Tampa Bay Buccaneers|Tennessee Titans|Washington Commanders
-Anaheim Ducks|Boston Bruins|Buffalo Sabres|Calgary Flames|Carolina Hurricanes|Chicago Blackhawks|Colorado Avalanche|Columbus Blue Jackets|Dallas Stars|Detroit Red Wings|Edmonton Oilers|Florida Panthers|Los Angeles Kings|Minnesota Wild|Montreal Canadiens|Nashville Predators|New Jersey Devils|New York Islanders|New York Rangers|Ottawa Senators|Philadelphia Flyers|Pittsburgh Penguins|San Jose Sharks|Seattle Kraken|St Louis Blues|Tampa Bay Lightning|Toronto Maple Leafs|Utah Mammoth|Vancouver Canucks|Vegas Golden Knights|Washington Capitals|Winnipeg Jets
-Arizona Diamondbacks|Atlanta Braves|Baltimore Orioles|Boston Red Sox|Chicago Cubs|Chicago White Sox|Cincinnati Reds|Cleveland Guardians|Colorado Rockies|Detroit Tigers|Houston Astros|Kansas City Royals|Los Angeles Angels|Los Angeles Dodgers|Miami Marlins|Milwaukee Brewers|Minnesota Twins|New York Mets|New York Yankees|Athletics|Philadelphia Phillies|Pittsburgh Pirates|San Diego Padres|San Francisco Giants|Seattle Mariners|St Louis Cardinals|Tampa Bay Rays|Texas Rangers|Toronto Blue Jays|Washington Nationals`.split(/[|\n]/);
+  const teams = PRO_TEAMS.split(/[|\n]/);
   assert.equal(teams.length, 124);
   for (const team of teams) {
     const want = team.toLowerCase().split(' ');

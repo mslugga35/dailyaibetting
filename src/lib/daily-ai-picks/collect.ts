@@ -523,6 +523,40 @@ async function keepTodaysPicks(expertPicks: ReportContext['expertPicks']): Promi
   return { picks, capperCount: new Set(picks.map((p) => p.capper_name)).size };
 }
 
+/** "Luka Dončić" = "Luka Doncic", "Jabari Smith Jr." = "Jabari Smith". */
+const playerKey = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f.'’]/g, '').toLowerCase()
+  .replace(/[^a-z0-9]+/g, ' ').replace(/ (jr|sr|ii|iii|iv)(?= |$)/g, '').trim();
+
+/**
+ * A player pick stays only when that player has a line for a game later today, or when it names a team
+ * that plays (a team prop). A sport without any lines (no source, or the source failed) can't be checked: unchanged.
+ */
+export async function dropIdlePlayers(
+  expertPicks: ReportContext['expertPicks'],
+  lines: Array<Pick<PrizePicksProp, 'sport' | 'player'>>,
+): Promise<ReportContext['expertPicks']> {
+  const playing = new Map<string, string[]>();
+  for (const { sport, player } of lines) {
+    const key = playerKey(player);
+    if (key) playing.set(sport, [...(playing.get(sport) ?? []), key]);
+  }
+  const listed = (p: ExpertPick) => {
+    const pick = playerKey(p.team ?? '').split(' ');
+    return playing.get(p.sport)!.some((key) => {
+      const [first, ...rest] = key.split(' ');
+      return ` ${pick.join(' ')} `.includes(` ${key} `)
+        || (rest.length > 0 && pick[0] === first[0] && pick.slice(1, 1 + rest.length).join(' ') === rest.join(' ')); // "S. Curry"
+    });
+  };
+  const unlisted = expertPicks.picks.filter((p) => p.pick_type === 'prop' && playing.has(p.sport) && !listed(p));
+  if (unlisted.length === 0) return expertPicks;
+  const { filtered } = await filterToTodaysGamesAsync(unlisted.map((p) => ({ team: p.team ?? '', sport: p.sport, pick: p })));
+  const keep = new Set(filtered.map((f) => f.pick).filter((p) => p.team));
+  console.log(`[daily-ai-picks] ${unlisted.length - keep.size} player picks dropped: no line for a game today`);
+  const picks = expertPicks.picks.filter((p) => !unlisted.includes(p) || keep.has(p));
+  return { picks, capperCount: new Set(picks.map((p) => p.capper_name)).size };
+}
+
 /** Keep only picks for in-season sports; sport normalised to its hb_sport_type key. */
 export function filterPicksToSeason(
   expertPicks: ReportContext['expertPicks'],
@@ -572,7 +606,7 @@ export async function collectAllData(now: Date = new Date()): Promise<ReportCont
       weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
       timeZone: 'America/New_York',
     }),
-    expertPicks: filterPicksToSeason(rawPicks, inSeason),
+    expertPicks: await dropIdlePlayers(filterPicksToSeason(rawPicks, inSeason), prizePicks),
     sharedConsensus,
     prizePicks,
     mlbSchedule,
