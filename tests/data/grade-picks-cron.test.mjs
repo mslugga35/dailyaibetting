@@ -94,3 +94,75 @@ test('without the cron bearer: 401, no ESPN call, nothing written', async () => 
   assert.equal(harness().fetches.length, 0);
   assert.equal(row('win').result, 'PENDING');
 });
+
+// ── ESPN refuses the server: grade from our stored finals ──
+const YESTERDAY = dayUTC(1);
+const final = (sport, away_team, away_score, home_team, home_score, extra = {}) => ({
+  sport, home_team, away_team, home_score, away_score, completed: true, commence_time: `${YESTERDAY}T20:00:00Z`, ...extra });
+const aiPick = (id, sport, team, opponent, bet_type, line) => ({ id, pick_date: YESTERDAY, sport, team, opponent, bet_type, line, result: 'PENDING' });
+
+test('ESPN refuses (403): picks are graded from stored finals, both teams must match', async () => {
+  setup({ env: { AI_PICKS_DISCORD_WEBHOOK: undefined } });
+  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('<HTML>Access Denied</HTML>', { status: 403 }));
+  harness().db.seed('hb_games', [
+    final('icehockey_nhl', 'New York Rangers', 4, 'New Jersey Devils', 2),
+    final('basketball_nba', 'Los Angeles Lakers', 100, 'Los Angeles Clippers', 106),
+    final('basketball_ncaab', 'Texas Southern Tigers', 60, 'Troy Trojans', 70),
+    final('basketball_ncaab', 'Virginia Cavaliers', 71, 'Clemson Tigers', 65),
+    final('americanfootball_nfl', 'Buffalo Bills', 20, 'Denver Broncos', 23),
+    final('icehockey_nhl', 'Dallas Stars', 3, 'Ottawa Senators', 1, { commence_time: `${dayUTC(2)}T20:00:00Z` }),
+    final('icehockey_nhl', 'Calgary Flames', null, 'San Jose Sharks', null),
+  ]);
+  harness().db.seed('ai_picks', [
+    aiPick('ny', 'NHL', 'New York Rangers', 'New Jersey Devils', 'ML', 'ML'),        // "New " is not enough
+    aiPick('la', 'NBA', 'Los Angeles Lakers', 'Los Angeles Clippers', 'SPREAD', '+5.5'),
+    aiPick('push', 'NBA', 'Los Angeles Clippers', 'Los Angeles Lakers', 'SPREAD', '-6'),
+    aiPick('over', 'NCAAB', 'Virginia Cavaliers', 'Clemson Tigers', 'OVER', '135.5'),
+    aiPick('under', 'NFL', 'Denver Broncos', 'Buffalo Bills', 'UNDER', '43.5'),
+    aiPick('texas', 'NCAAB', 'Texas Longhorns', 'Troy Trojans', 'ML', 'ML'),         // Texas Southern played, not Texas
+    aiPick('wrongopp', 'NFL', 'Denver Broncos', 'Las Vegas Raiders', 'ML', 'ML'),    // played someone else
+    aiPick('noopp', 'NFL', 'Denver Broncos', 'Unknown', 'ML', 'ML'),
+    aiPick('otherday', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'ML', 'ML'),
+    aiPick('noscore', 'NHL', 'Calgary Flames', 'San Jose Sharks', 'ML', 'ML'),
+    aiPick('prop', 'NFL', 'Denver Broncos', 'Buffalo Bills', 'PROP', 'o65.5'),
+  ]);
+  assert.equal((await run()).status, 200);
+  const got = Object.fromEntries(harness().db.rows('ai_picks').map((x) => [x.id, x.result]));
+  assert.deepEqual(got, {
+    ny: 'WIN', la: 'LOSS', push: 'PUSH', over: 'WIN', under: 'WIN',
+    texas: 'PENDING', wrongopp: 'PENDING', noopp: 'PENDING', otherday: 'PENDING', noscore: 'PENDING', prop: 'PENDING',
+  });
+  assert.match(row('ny').final_score, /New York Rangers 4 @ New Jersey Devils 2/);
+});
+
+test('ESPN answers: a pick against another opponent stays pending', async () => {
+  harness().db.seed('ai_picks', [aiPick('stale', 'NBA', 'Lakers', 'Knicks', 'ML', null)]);
+  await run();
+  assert.equal(row('stale').result, 'PENDING');
+});
+
+test('an unclear result stays pending: two different games, odds as a line, 0-0; the bet type decides over or under', async () => {
+  setup({ env: { AI_PICKS_DISCORD_WEBHOOK: undefined } });
+  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('', { status: 403 }));
+  harness().db.seed('hb_games', [
+    final('baseball_mlb', 'Chicago Cubs', 5, 'St. Louis Cardinals', 1), final('baseball_mlb', 'Chicago Cubs', 0, 'St. Louis Cardinals', 7),
+    final('icehockey_nhl', 'Dallas Stars', 4, 'Ottawa Senators', 3), final('basketball_nba', 'Miami Heat', 0, 'Oklahoma City Thunder', 0),
+  ]);
+  harness().db.seed('ai_picks', [
+    aiPick('split', 'MLB', 'Chicago Cubs', 'St. Louis Cardinals', 'ML', 'ML'),
+    aiPick('both', 'MLB', 'Chicago Cubs', 'St. Louis Cardinals', 'OVER', '5.5'),
+    aiPick('ou', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'UNDER', 'O/U 5.5'),
+    aiPick('odds', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'OVER', '-110'),
+    aiPick('oddsline', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'SPREAD', '-110'),
+    aiPick('zero', 'NBA', 'Oklahoma City Thunder', 'Miami Heat', 'UNDER', '220.5'),
+  ]);
+  await run();
+  assert.deepEqual(Object.fromEntries(harness().db.rows('ai_picks').map((x) => [x.id, x.result])),
+    { split: 'PENDING', both: 'WIN', ou: 'LOSS', odds: 'PENDING', oddsline: 'PENDING', zero: 'PENDING' });
+});
+
+test('a failed read of the stored scores is reported', async () => {
+  harness().db.fail({ table: 'hb_games' });
+  const body = await (await run()).json();
+  assert.ok(body.aiPicks.scoreReadErrors > 0);
+});

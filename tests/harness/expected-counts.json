@@ -37,7 +37,7 @@
   "tests/data/daily-ai-report-season.test.mjs": 13,
   "tests/data/daily-bets-degraded.test.mjs": 4,
   "tests/data/discord-delivery.test.mjs": 4,
-  "tests/data/grade-picks-cron.test.mjs": 4,
+  "tests/data/grade-picks-cron.test.mjs": 8,
   "tests/data/grading.test.mjs": 12,
   "tests/data/hb-consensus.test.mjs": 28,
   "tests/data/metrics.test.mjs": 11,
