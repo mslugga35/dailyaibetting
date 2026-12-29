@@ -7,7 +7,8 @@ import { NextResponse } from 'next/server';
 import { cronAuthGuard } from '@/lib/api-helpers';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { SERVER_AUTH } from '@/lib/supabase/server-auth';
-import { standardizeTeamName as canonicalTeamName } from '@/lib/consensus/team-mappings';
+import { collegeKey, collegeWithoutMascot, pickCollegeKey, standardizeTeamName as canonicalTeamName } from '@/lib/consensus/team-mappings';
+import { toEasternDate } from '@/lib/utils/date';
 
 // Force dynamic rendering
 export const dynamic = 'force-dynamic';
@@ -236,6 +237,70 @@ function gradeOverUnder(line: string | undefined, betType: string, game: GameSco
   return (isOver && wentOver) || (!isOver && !wentOver) ? 'WIN' : 'LOSS';
 }
 
+// ============ AI PICKS ============
+
+/** hb_games (odds feed) key per sport. */
+const ODDS_FEED_SPORT: Record<string, string> = {
+  NFL: 'americanfootball_nfl', NCAAF: 'americanfootball_ncaaf', NBA: 'basketball_nba',
+  NCAAB: 'basketball_ncaab', NHL: 'icehockey_nhl', MLB: 'baseball_mlb',
+};
+
+/** Final scores of one Eastern date from hb_games. ESPN refuses the production server (403, seen 2026-12-28). */
+async function fetchStoredFinals(db: SupabaseClient, sport: string, date: string): Promise<GameScore[]> {
+  const day = Date.parse(`${date}T00:00:00Z`);
+  if (!ODDS_FEED_SPORT[sport] || !Number.isFinite(day)) return [];
+  const { data, error } = await db
+    .from('hb_games')
+    .select('home_team, away_team, home_score, away_score, commence_time')
+    .eq('sport', ODDS_FEED_SPORT[sport])
+    .eq('completed', true)
+    .gte('commence_time', new Date(day).toISOString())
+    .lt('commence_time', new Date(day + 30 * 3600_000).toISOString());
+  if (error || !data) {
+    console.error(`Stored ${sport} scores could not be read:`, error?.message);
+    return [];
+  }
+  return data
+    .filter((g) => typeof g.home_score === 'number' && typeof g.away_score === 'number' && toEasternDate(g.commence_time) === date)
+    .map((g) => ({
+      homeTeam: g.home_team, homeScore: g.home_score, awayTeam: g.away_team, awayScore: g.away_score,
+      completed: true, total: g.home_score + g.away_score,
+    }));
+}
+
+/** Is the team a pick names this team of the game? Exact, so Texas is not Texas Southern. */
+function isTeam(pickName: string, gameName: string, sport: string): boolean {
+  if (sport === 'NCAAB' || sport === 'NCAAF') {
+    const key = pickCollegeKey(pickName);
+    return key !== '' && (key === collegeKey(gameName) || key === collegeKey(collegeWithoutMascot(gameName)));
+  }
+  return standardizeTeamName(pickName, sport) === standardizeTeamName(gameName, sport);
+}
+
+/**
+ * The game a pick is about, and the picked side. BOTH teams must match: picks written from an old schedule
+ * (every one from Nov 24 to Dec 28, 2026) name a team that played that day, but against someone else.
+ */
+function findPickedGame(
+  pick: { team?: string | null; opponent?: string | null; sport: string }, games: GameScore[],
+): { game: GameScore; isHome: boolean } | null {
+  const { team, opponent, sport } = pick;
+  if (!team || !opponent) return null;
+  for (const game of games) {
+    if (isTeam(team, game.homeTeam, sport) && isTeam(opponent, game.awayTeam, sport)) return { game, isHome: true };
+    if (isTeam(team, game.awayTeam, sport) && isTeam(opponent, game.homeTeam, sport)) return { game, isHome: false };
+  }
+  return null;
+}
+
+/** Moneyline and spread for a known side. */
+function gradeSide(betType: string, line: string | undefined, isHome: boolean, game: GameScore): GradeResult {
+  const parsed = betType === 'SPREAD' ? parseLine(line) : { value: 0 };
+  if (!parsed) return 'PENDING';
+  const margin = (isHome ? game.homeScore - game.awayScore : game.awayScore - game.homeScore) + parsed.value;
+  return margin === 0 ? 'PUSH' : margin > 0 ? 'WIN' : 'LOSS';
+}
+
 function gradePick(pick: PendingPick, game: GameScore): GradeResult {
   const betType = (pick.pick_type || '').toUpperCase();
   const pickTeam = extractTeamFromPick(pick.pick);
@@ -380,40 +445,24 @@ export async function GET(request: Request) {
       .gte('pick_date', cutoffDate.toISOString().split('T')[0]);
 
     if (pendingAI && pendingAI.length > 0) {
-      // Fetch games for AI picks (reuse cache when possible)
+      const finals = new Map<string, GameScore[]>();
       for (const pick of pendingAI) {
         const key = `${pick.sport}:${pick.pick_date}`;
-        if (!gamesByKey.has(key)) {
-          gamesByKey.set(key, await fetchCompletedGames(pick.sport, pick.pick_date));
+        if (!finals.has(key)) {
+          const [espn, stored] = await Promise.all([
+            fetchCompletedGames(pick.sport, pick.pick_date), fetchStoredFinals(db, pick.sport, pick.pick_date),
+          ]);
+          finals.set(key, [...new Set(espn.values()), ...stored]);
         }
-        const games = gamesByKey.get(key) || new Map();
+        const found = findPickedGame(pick, finals.get(key) ?? []);
+        if (!found) continue;
+        const { game, isHome } = found;
 
-        const teamStd = standardizeTeamName(pick.team, pick.sport);
-        const game = games.get(teamStd) || games.get(pick.team.toLowerCase());
-        if (!game) continue;
-
-        // Grade using structured fields directly
+        // NRFI/YRFI, K props and player props need more than the final score: they stay pending.
         const betType = (pick.bet_type || '').toUpperCase();
         let result: GradeResult = 'PENDING';
-
-        if (betType === 'ML') {
-          result = gradeMoneyline(pick.team, pick.sport, game);
-        } else if (betType === 'SPREAD') {
-          result = gradeSpread(pick.team, pick.line, pick.sport, game);
-        } else if (betType === 'OVER' || betType === 'UNDER') {
-          result = gradeOverUnder(pick.line, betType, game);
-        } else if (betType === 'NRFI') {
-          // NRFI/YRFI can't be graded from basic scores — skip for now
-          continue;
-        } else if (betType === 'YRFI') {
-          continue;
-        } else if (betType.startsWith('K_')) {
-          // K props need player stats — skip for now (future: ESPN box scores)
-          continue;
-        } else {
-          // Fallback: try ML
-          result = gradeMoneyline(pick.team, pick.sport, game);
-        }
+        if (betType === 'ML' || betType === 'SPREAD') result = gradeSide(betType, pick.line, isHome, game);
+        else if (betType === 'OVER' || betType === 'UNDER') result = gradeOverUnder(pick.line, betType, game);
 
         if (result === 'PENDING') continue;
 
