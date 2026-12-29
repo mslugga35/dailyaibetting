@@ -69,3 +69,53 @@ test('the engine applies that filter before saving, and no schedule read is cach
     assert.doesNotMatch(read(p), /next:\s*\{\s*revalidate/, p);
   }
 });
+
+test('ESPN refuses the server (403): the schedule comes from our stored games, today and not started only', async () => {
+  // Pinned to 10 AM ET, when the job runs, so the result does not depend on the time of the test run.
+  const real = Date.now, at = new Date(`${today}T15:00:00Z`).getTime();
+  const row = (sport, away_team, home_team, h, status = 'scheduled') => ({ sport, away_team, home_team, status, commence_time: new Date(at + h * 3600_000).toISOString() });
+  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('<HTML>Access Denied</HTML>', { status: 403 }));
+  harness().db.seed('hb_games', [
+    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),
+    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),        // stored twice
+    row('icehockey_nhl', 'Vegas Golden Knights', 'Minnesota Wild', -2), // already started
+    row('icehockey_nhl', 'Boston Bruins', 'Utah Mammoth', 27),          // tomorrow
+    row('icehockey_nhl', 'Calgary Flames', 'San Jose Sharks', 9, 'postponed'),
+    row('basketball_ncaab', 'Virginia Cavaliers', 'Clemson Tigers', 2),
+  ]);
+  Date.now = () => at;
+  try {
+    const c = await quietly(() => collect.collectAllData(new Date(at)));
+    assert.deepEqual((c.espnSchedule.nhl ?? []).map((g) => g.name), ['Dallas Stars @ Ottawa Senators']);
+    assert.deepEqual((c.espnSchedule.ncaab ?? []).map((g) => g.name), ['Virginia Cavaliers @ Clemson Tigers']);
+    assert.equal(c.espnSchedule.nba, undefined); // nothing stored: left out, never guessed
+  } finally { Date.now = real; }
+});
+
+test('ESPN answers: stored games are not mixed in', async () => {
+  harness().db.seed('hb_games', [{ sport: 'americanfootball_nfl', away_team: 'Buffalo Bills', home_team: 'Denver Broncos', status: 'scheduled', commence_time: new Date(Date.now() + 60_000).toISOString() }]);
+  const c = await quietly(() => collect.collectAllData(now));
+  assert.deepEqual(c.espnSchedule.nfl.map((g) => g.name), ['New York Giants @ Detroit Lions']);
+});
+
+const denied = () => new Response('<HTML>Access Denied</HTML>', { status: 403 });
+const soon = (sport, away_team, home_team) => ({ sport, away_team, home_team, status: 'scheduled', commence_time: new Date(Date.now() + 60_000).toISOString() });
+
+test('ESPN hangs on one sport: that sport still gets its stored games', async () => {
+  harness().fetchRoutes.set('https://site.api.espn.com/', (url, init) => (url.includes('football/nfl')
+    ? new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+    : Promise.resolve(denied())));
+  harness().db.seed('hb_games', [soon('americanfootball_nfl', 'Buffalo Bills', 'Denver Broncos'), soon('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators')]);
+  const c = await quietly(() => collect.collectAllData());
+  assert.deepEqual(Object.keys(c.espnSchedule).sort(), ['nfl', 'nhl']);
+});
+
+test('stored games fail or hang: what ESPN did answer is kept', async () => {
+  harness().fetchRoutes.set('https://site.api.espn.com/', async (url) => (url.includes('football/nfl')
+    ? Response.json({ leagues: [{ season: { type: { type: 2 } } }], events: [monday] }) : denied()));
+  for (const mode of ['fail', 'hang']) {
+    harness().db[mode]({ table: 'hb_games' });
+    const c = await quietly(() => collect.collectAllData(now));
+    assert.deepEqual(Object.keys(c.espnSchedule), ['nfl'], mode);
+  }
+});

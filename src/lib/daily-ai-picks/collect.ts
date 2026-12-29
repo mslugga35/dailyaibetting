@@ -252,6 +252,10 @@ const ESPN_ALL_TEAMS: Partial<Record<TrackedSport, string>> = {
   ncaab: '&groups=50&limit=400', ncaaf: '&groups=80&limit=300',
 };
 
+/** ESPN and then the stored games must both fit in the 15 s collectAllData allows. */
+const ESPN_TIMEOUT_MS = 7000;
+const STORED_GAMES_TIMEOUT_MS = 6000;
+
 /**
  * Every collector here reads live (`no-store`). They run once a day, so caching saves nothing, and
  * Next's fetch cache served the 2026-11-23 scoreboards to every run until 2026-12-28: finished games,
@@ -267,8 +271,8 @@ async function collectESPN(): Promise<ESPNResult> {
       // The default board (a week, or the latest slate) says whether the sport is in season;
       // the dated board says who plays today.
       const [res, dayRes] = await Promise.all([
-        fetch(url, { cache: 'no-store' }),
-        fetch(`${url}?dates=${today.replace(/-/g, '')}${ESPN_ALL_TEAMS[sport.key] ?? ''}`, { cache: 'no-store' }),
+        fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(ESPN_TIMEOUT_MS) }),
+        fetch(`${url}?dates=${today.replace(/-/g, '')}${ESPN_ALL_TEAMS[sport.key] ?? ''}`, { cache: 'no-store', signal: AbortSignal.timeout(ESPN_TIMEOUT_MS) }),
       ]);
       // A failed fetch is "unknown", not "no games": season.ts falls back to the calendar.
       if (!res.ok || !dayRes.ok) throw new Error(`ESPN ${sport.key} ${res.status}/${dayRes.status}`);
@@ -303,12 +307,62 @@ async function collectESPN(): Promise<ESPNResult> {
       return { key: sport.key, games, signal };
     })
   );
-  for (const r of results) {
-    if (r.status !== 'fulfilled') continue;
+  const unread: TrackedSport[] = [];
+  results.forEach((r, i) => {
+    if (r.status !== 'fulfilled') {
+      console.warn(`[daily-ai-picks] ${String(r.reason)}: using stored games`);
+      unread.push(TRACKED_SPORTS[i].key);
+      return;
+    }
     signals[r.value.key] = r.value.signal;
     if (r.value.games.length > 0) schedule[r.value.key] = r.value.games;
+  });
+  if (unread.length > 0) {
+    // Whatever goes wrong here, keep what ESPN did answer.
+    const stored = collectStoredGames(unread, today).catch((e) => {
+      console.warn(`[daily-ai-picks] stored games could not be read: ${String(e)}`);
+      return {};
+    });
+    Object.assign(schedule, await withTimeout(stored, STORED_GAMES_TIMEOUT_MS, {}));
   }
   return { schedule, signals };
+}
+
+/** Our sport key → the odds feed's key in hb_games. */
+const ODDS_FEED_SPORT: Partial<Record<TrackedSport, string>> = {
+  nfl: 'americanfootball_nfl', ncaaf: 'americanfootball_ncaaf', nba: 'basketball_nba',
+  ncaab: 'basketball_ncaab', nhl: 'icehockey_nhl', mlb: 'baseball_mlb',
+};
+
+/**
+ * Today's games that have not started, from hb_games (odds feed), for sports ESPN did not answer for.
+ * ESPN refuses the production server (403, seen 2026-12-28); without this the report gets no schedule at all.
+ * The table can be incomplete at 10 AM (NBA often arrives at 1 PM): a missing game is left out, never guessed.
+ */
+async function collectStoredGames(sports: TrackedSport[], today: string): Promise<Record<string, ESPNGame[]>> {
+  const now = Date.now();
+  const { data, error } = await getSupabaseAdmin()
+    .from('hb_games')
+    .select('sport, home_team, away_team, commence_time, status')
+    .in('sport', sports.map((s) => ODDS_FEED_SPORT[s]).filter((s): s is string => !!s))
+    .gt('commence_time', new Date(now).toISOString())
+    .lt('commence_time', new Date(now + 30 * 3600_000).toISOString())
+    .order('commence_time');
+  if (error || !data) {
+    console.warn(`[daily-ai-picks] stored games could not be read: ${error?.message ?? 'no data'}`);
+    return {};
+  }
+  const schedule: Record<string, ESPNGame[]> = {};
+  for (const sport of sports) {
+    const byName = new Map<string, ESPNGame>();
+    for (const g of data) {
+      if (g.sport !== ODDS_FEED_SPORT[sport] || g.status !== 'scheduled' || !g.home_team || !g.away_team || toEasternDate(g.commence_time) !== today) continue;
+      const name = `${g.away_team} @ ${g.home_team}`;
+      byName.set(name, { name, status: 'STATUS_SCHEDULED', homeTeam: g.home_team, homeRecord: '', awayTeam: g.away_team, awayRecord: '' });
+    }
+    if (byName.size > 0) schedule[sport] = [...byName.values()];
+  }
+  return schedule;
 }
 
 // ── Kalshi Sports Markets (player props, K's, NRFI, spreads) ─────────────────
