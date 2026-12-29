@@ -153,3 +153,13 @@ test('parlays listed one leg per line: total, price and payout are corrected; a 
   assert.match(b, /2\.45 × 1\.91 × 2\.00 × 1\.87 × 2\.00 = ~35\.0/); assert.match(b, /approx\. \+3400/); assert.match(b, /\$2 bet → ~\$70 /);
   for (const right of [ten.replace('104x', '475x').replace('10,300', '47,400').replace('$208', '$950'), '## BEST 2-LEG PARLAY\n- CAR ML → **1.56**\n- **Combined: 1.56 × 1.91 = 2.98 → +198 American**\n']) assert.equal(validateParlayMath(right).corrected, right);
 });
+
+test('listed parlays: a correct or unclear one is never touched; the prompt\'s bold titles are read', async () => {
+  const { validateParlayMath } = await import('../../src/lib/daily-ai-picks/parlay-math.ts');
+  const legs = '1. **A -3.5 (-110)**\n2. **B ML** (-110)\n';
+  for (const total of ['Combined odds: +264', 'Combined (2 legs): 3.65', 'Combined decimal: 3.65x', 'Combined decimal odds: **~3.6**']) {
+    const r = `## 2-LEG PARLAY\n${legs}- ${total}\n- $5 bet → ~$18\n`; assert.equal(validateParlayMath(r).corrected, r, total);
+  }
+  const two = `## PARLAYS\n${legs}- Combined decimal: 3.65\n\n${legs}- Combined decimal: 3.65\n`; assert.equal(validateParlayMath(two).corrected, two);
+  assert.equal(validateParlayMath(`**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 9.10\n- $5 stake → $45 payout\n`).corrected, `**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 3.64\n- $5 stake → $18 payout\n`);
+});

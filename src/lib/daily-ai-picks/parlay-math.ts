@@ -86,8 +86,10 @@ type RecordIssue = (type: string, claimed: number, actual: number, excerpt: stri
  */
 function correctListedParlays(report: string, record: RecordIssue): string {
   const toNumber = (s: string) => Number(s.replace(/,/g, ''));
-  return report.split(/(?=^#{1,4} )/m).map((section) => {
-    if (!/^#{1,4} .*parlay/i.test(section)) return section;
+  return report.split(/(?=^#{1,4} |^\*\*[^*\n]*parlay[^*\n]*\*\*)/im).map((section) => {
+    if (!/^(?:#{1,4} |\*\*).*parlay/i.test(section)) return section;
+    // Two parlays under one heading: which legs belong to which total is unclear, so leave the text alone.
+    if ((section.match(/^\s*1\.\s/gm) ?? []).length > 1 || (section.match(/combined|combo/gi) ?? []).length > 1) return section;
     const legs = section.split('\n').filter((l) => /^\s*\d+\.\s/.test(l)).map((l) => {
       const american = /(?:\(|est\.?\s*)(?:est\.?\s*)?([+-]\d{3,4})\b/i.exec(l)?.[1];
       const listed = /→\s*\**(\d+\.\d+)\**x?\s*$/.exec(l)?.[1];
@@ -106,16 +108,16 @@ function correctListedParlays(report: string, record: RecordIssue): string {
       if (!record('listed-legs', toNumber(chain[3]), total, chain[0])) return section;
       out = out.replace(chain[0], () => `${fixed.map((f) => f.toFixed(2)).join(' × ')}${chain[2]}${total.toFixed(2)}`);
     } else {
-      const claim = /(combined(?:\s+decimal)?[^\d\n]*)([\d,]+(?:\.\d+)?)(x?)/i.exec(section);
+      const claim = /(combined\s+decimal(?:\s+odds)?[:\s*~≈=]*)([\d,]+(?:\.\d+)?)(x?)/i.exec(section);
       const values = legs.map((l) => (Number.isFinite(l.american) ? l.american : l.listed));
       if (!claim || !values.every((v) => Number.isFinite(v) && v > 1)) return section;
       total = combineDecimal(values);
       if (!record('listed-legs', toNumber(claim[2]), total, claim[0])) return section;
-      out = out.replace(claim[0], () => `${claim[1]}${total.toFixed(0)}${claim[3]}`);
+      out = out.replace(claim[0], () => `${claim[1]}${total.toFixed(total < 10 ? 2 : 0)}${claim[3]}`);
     }
     return out
       .replace(/(american[^+\-\n]*)[+-][\d,]+/i, (_, lead) => `${lead}${formatAmerican(decimalToAmerican(total))}`)
-      .replace(/(\$(\d+(?:\.\d+)?) bet\s*→[^$\n]*\$)[\d,]+(?:\.\d+)?/i, (_, lead, stake) => `${lead}${Math.round(Number(stake) * total)}`);
+      .replace(/(\$(\d+(?:\.\d+)?) (?:bet|stake)\b[^$\n]*→[^$\n]*\$)[\d,]+(?:\.\d+)?/i, (_, lead, stake) => `${lead}${Math.round(Number(stake) * total)}`);
   }).join('');
 }
 

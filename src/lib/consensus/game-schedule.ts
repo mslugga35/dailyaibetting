@@ -66,6 +66,28 @@ const ESPN_ALL_TEAMS: Record<string, string> = {
 
 const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** Short names cappers write that are not a word of the team's full name. */
+const NICKNAMES: Record<string, string> = {
+  preds: 'predators', avs: 'avalanche', isles: 'islanders', sens: 'senators', bolts: 'lightning', habs: 'canadiens', canes: 'hurricanes', pens: 'penguins', caps: 'capitals', nucks: 'canucks',
+  mavs: 'mavericks', cavs: 'cavaliers', nugs: 'nuggets', wolves: 'timberwolves', sixers: '76ers', niners: '49ers', bucs: 'buccaneers', pats: 'patriots', jags: 'jaguars', fins: 'dolphins', dbacks: 'diamondbacks',
+};
+
+const CITIES: Record<string, string[]> = { ny: ['new', 'york'], nj: ['new', 'jersey'], la: ['los', 'angeles'], sj: ['san', 'jose'], sf: ['san', 'francisco'], tb: ['tampa', 'bay'], kc: ['kansas', 'city'], gb: ['green', 'bay'] };
+
+/** The words of a pro team name, without accents or betting text ("Rangers -3.5", "Jets ML (-120)"). */
+export function teamWords(name: string): string[] {
+  const words = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\s(?:ml|moneyline|pk|spread|puck line|run line|team total|tt|over|under|[ou]\d|1h|2h|1st|f5|[+-]?\d+(?:\.\d+)?(?:u|\s|$)|[+-]\d|\().*$/, '')
+    .split(/[^a-z0-9]+/).filter(Boolean);
+  return words.flatMap((w, i) => (i === 0 && CITIES[w]) || [NICKNAMES[w] ?? w]);
+}
+
+/** True when the pick's words appear, whole and in order, in the listed name: "reds" is not in "red sox", "nets" not in "hornets". */
+function namesTeam(pick: string[], listed: string[]): boolean {
+  if (pick.length === 0 || listed.length === 0 || pick.join('').length < 4) return false;
+  return listed.some((_, i) => pick.every((w, k) => listed[i + k] === w));
+}
+
 const isCollege = (sport: string) => sport.startsWith('NCAA');
 
 /**
@@ -405,13 +427,11 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     // NOT used for college sports (too many false positives: "Arizona" → "Arizona State")
     // Min 4 chars on both sides to prevent 2-3 letter abbreviations (la, sj, tb) from
     // matching substrings in unrelated team names (e.g. "la" in "coloradoavalanche")
+    const pickWords = teamWords(team);
     const isFuzzyMatch = !isExactMatch && [...sportGames].some(t => {
-      const tClean = t.replace(/[^a-z0-9]/g, '');
-      if (tClean.length < 4 || teamClean.length < 4 || standardizedClean.length < 4) return false;
-      // One whole name inside the other, never a 4-letter piece: "mont" (Montreal) sits in "Edmonton",
-      // which put an idle Oilers pick in the 2026-12-29 report. A schedule name that is only a city must
-      // not match the other team of that city, so it counts only at the end (the mascot).
-      return tClean.includes(teamClean) || tClean.includes(standardizedClean) || teamClean.endsWith(tClean);
+      // Whole words, never a piece of a name: "mont" (Montreal) sits in "Edmonton", which put an idle
+      // Oilers pick in the 2026-12-29 report.
+      return namesTeam(pickWords, teamWords(t));
     });
 
     const isCollegeSport = sport.includes('NCAA');
