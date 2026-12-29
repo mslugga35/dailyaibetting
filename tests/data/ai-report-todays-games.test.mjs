@@ -160,6 +160,7 @@ test('listed parlays: a correct or unclear one is never touched; the prompt\'s b
   for (const total of ['Combined odds: +264', 'Combined (2 legs): 3.65', 'Combined decimal: 3.65x', 'Combined decimal odds: **~3.6**']) {
     const r = `## 2-LEG PARLAY\n${legs}- ${total}\n- $5 bet → ~$18\n`; assert.equal(validateParlayMath(r).corrected, r, total);
   }
+  assert.match(validateParlayMath(`## 2-LEG PARLAY\n${legs}- Combined decimal: 9.00\n- Combined American: +800\n`).corrected, /decimal: 3\.64\n- Combined American: \+264/);
   const two = `## PARLAYS\n${legs}- Combined decimal: 3.65\n\n${legs}- Combined decimal: 3.65\n`; assert.equal(validateParlayMath(two).corrected, two);
   assert.equal(validateParlayMath(`**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 9.10\n- $5 stake → $45 payout\n`).corrected, `**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 3.64\n- $5 stake → $18 payout\n`);
 });

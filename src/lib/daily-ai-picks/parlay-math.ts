@@ -89,7 +89,7 @@ function correctListedParlays(report: string, record: RecordIssue): string {
   return report.split(/(?=^#{1,4} |^\*\*[^*\n]*parlay[^*\n]*\*\*)/im).map((section) => {
     if (!/^(?:#{1,4} |\*\*).*parlay/i.test(section)) return section;
     // Two parlays under one heading: which legs belong to which total is unclear, so leave the text alone.
-    if ((section.match(/^\s*1\.\s/gm) ?? []).length > 1 || (section.match(/combined|combo/gi) ?? []).length > 1) return section;
+    if ((section.match(/^\s*1\.\s/gm) ?? []).length > 1 || (section.match(/combined\s+decimal|combo/gi) ?? []).length > 1) return section;
     const legs = section.split('\n').filter((l) => /^\s*\d+\.\s/.test(l)).map((l) => {
       const american = /(?:\(|est\.?\s*)(?:est\.?\s*)?([+-]\d{3,4})\b/i.exec(l)?.[1];
       const listed = /→\s*\**(\d+\.\d+)\**x?\s*$/.exec(l)?.[1];

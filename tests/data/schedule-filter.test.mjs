@@ -101,7 +101,7 @@ test('NHL slate of 2026-12-29: the 22 teams that play pass, the 10 idle ones do 
 test('pro teams match on whole words: look-alike idle teams are dropped, betting text and nicknames are not', async () => {
   const slates = { baseball_mlb: ['MLB', ['Boston Red Sox', 'Toronto Blue Jays'], ['Red Sox', 'Red Sox -1.5', 'Jays ML', 'Boston'], ['Cincinnati Reds', 'Reds', 'Chicago White Sox']],
     basketball_nba: ['NBA', ['Charlotte Hornets', 'Minnesota Timberwolves'], ['Hornets', 'Wolves -4', 'Hornets ML (-120)', 'Charlotte'], ['Brooklyn Nets', 'Nets', 'Nets +5']],
-    icehockey_nhl: ['NHL', ['Nashville Predators', 'New York Rangers'], ['Preds', 'Rangers ML', 'Rangers -1.5', 'NY Rangers', 'Nashville'], ['New York Islanders', 'Isles', 'Edmonton Oilers ML']] };
+    icehockey_nhl: ['NHL', ['Nashville Predators', 'New York Rangers'], ['Preds', 'Rangers Money Line', 'Rangers to win', 'The Predators', 'NSH Predators', 'Preds/Rangers over 6', 'Rangers ML', 'Rangers -1.5', 'NY Rangers', 'Nashville'], ['New York Islanders', 'Isles', 'Edmonton Oilers ML', 'Oilers/Kings over 6']] };
   setup({ env: { NEXT_PUBLIC_SUPABASE_URL: 'https://stub.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'stub' } });
   const realNow = Date.now, at = realNow() + 48 * 3600_000; Date.now = () => at;
   try {
@@ -111,5 +111,20 @@ test('pro teams match on whole words: look-alike idle teams are dropped, betting
       const { filtered } = await quietly(() => filterToTodaysGamesAsync([...play, ...idle].map((team) => ({ sport, team }))));
       assert.deepEqual(filtered.map((p) => p.team), play, sport);
     }
+  } finally { Date.now = realNow; }
+});
+
+test('matchup picks: every pair of a slate passes in every spelling, a pair of idle teams does not', async () => {
+  const play = ['Atlanta Hawks', 'Boston Celtics', 'Los Angeles Lakers', 'Golden State Warriors', 'Philadelphia 76ers', 'Portland Trail Blazers', 'New York Knicks', 'Oklahoma City Thunder'];
+  setup({ env: { NEXT_PUBLIC_SUPABASE_URL: 'https://stub.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'stub' } });
+  const realNow = Date.now, at = realNow() + 72 * 3600_000; Date.now = () => at;
+  try {
+    harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('denied', { status: 403 }));
+    harness().db.seed('hb_games', [0, 2, 4, 6].map((i) => ({ sport: 'basketball_nba', away_team: play[i], home_team: play[i + 1], commence_time: `${getTodayET()}T20:00:00Z` })));
+    const short = (t) => t.split(' ').pop(), picks = [];
+    for (const a of play) for (const b of play) if (a !== b) for (const f of [(t) => t, short]) for (const sep of ['/', ' / ', ' @ ', ' vs ', ' vs. ', ' at ']) picks.push(`${f(a)}${sep}${f(b)}`, `${f(a)}${sep}${f(b)} over 220.5`);
+    const run = async (list) => (await quietly(() => filterToTodaysGamesAsync(list.map((team) => ({ sport: 'NBA', team }))))).filtered.map((p) => p.team);
+    assert.deepEqual(await run(picks), picks);
+    assert.deepEqual(await run(['Nets/Bulls over 220', 'Brooklyn Nets @ Chicago Bulls', 'Nets vs Heat', '/', 'over 220']), []);
   } finally { Date.now = realNow; }
 });

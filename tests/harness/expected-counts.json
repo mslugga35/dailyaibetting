@@ -42,7 +42,7 @@
   "tests/data/hb-consensus.test.mjs": 28,
   "tests/data/metrics.test.mjs": 11,
   "tests/data/performance.test.mjs": 11,
-  "tests/data/schedule-filter.test.mjs": 8,
+  "tests/data/schedule-filter.test.mjs": 9,
   "tests/harness-selftest.test.mjs": 27,
   "tests/security/admin.test.mjs": 8,
   "tests/security/api-access.test.mjs": 19,
