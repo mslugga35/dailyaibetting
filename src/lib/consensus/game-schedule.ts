@@ -77,7 +77,7 @@ const CITIES: Record<string, string[]> = { ny: ['new', 'york'], nj: ['new', 'jer
 /** The words of a pro team name, without accents or betting text ("Rangers -3.5", "Jets ML (-120)"). */
 export function teamWords(name: string): string[] {
   const words = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/\s(?:ml|money ?line|to win|win|reg|regulation|pk|spread|puck line|run line|team total|tt|over|under|[ou]\d|1h|2h|1st|f5|[+-]?\d+(?:\.\d+)?(?:u|\s|$)|[+-]\d|\().*$/, '')
+    .replace(/\s(?:(?:ml|money ?line|to win|win|reg|(?:in )?regulation|pk|spread|puck line|run line|team total|tt|over|under|1h|2h|1st|f5)(?![a-z0-9])|[ou]\d|[+-]?\d+(?:\.\d+)?(?:u|\s|$)|[+-]\d|\().*$/, '')
     .split(/[^a-z0-9]+/).filter(Boolean);
   return words.flatMap((w, i) => (i === 0 && CITIES[w]) || [NICKNAMES[w] ?? w]);
 }
@@ -430,7 +430,7 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     // Min 4 chars on both sides to prevent 2-3 letter abbreviations (la, sj, tb) from
     // matching substrings in unrelated team names (e.g. "la" in "coloradoavalanche")
     // A total can name the matchup ("Hawks/Celtics over 220"): one listed side is enough.
-    const sides = team.split(/\s*[/@]\s*|\s+(?:vs?\.?|at)\s+/i).map(teamWords)
+    const sides = team.replace(/\s+o\/u\b.*$/i, '').split(/\s*[/@]\s*|\s+(?:vs?\.?|at)\s+/i).map(teamWords)
       .map((words) => (sport === 'NHL' ? words.map((w) => (w === 'hawks' ? 'blackhawks' : w)) : words));
     const isFuzzyMatch = !isExactMatch && [...sportGames].some(t => {
       // Whole words, never a piece of a name: "mont" (Montreal) sits in "Edmonton", which put an idle
