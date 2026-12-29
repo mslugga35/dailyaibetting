@@ -140,3 +140,29 @@ test('ESPN answers: a pick against another opponent stays pending', async () => 
   await run();
   assert.equal(row('stale').result, 'PENDING');
 });
+
+test('an unclear result stays pending: two different games, odds as a line, 0-0; the bet type decides over or under', async () => {
+  setup({ env: { AI_PICKS_DISCORD_WEBHOOK: undefined } });
+  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('', { status: 403 }));
+  harness().db.seed('hb_games', [
+    final('baseball_mlb', 'Chicago Cubs', 5, 'St. Louis Cardinals', 1), final('baseball_mlb', 'Chicago Cubs', 0, 'St. Louis Cardinals', 7),
+    final('icehockey_nhl', 'Dallas Stars', 4, 'Ottawa Senators', 3), final('basketball_nba', 'Miami Heat', 0, 'Oklahoma City Thunder', 0),
+  ]);
+  harness().db.seed('ai_picks', [
+    aiPick('split', 'MLB', 'Chicago Cubs', 'St. Louis Cardinals', 'ML', 'ML'),
+    aiPick('both', 'MLB', 'Chicago Cubs', 'St. Louis Cardinals', 'OVER', '5.5'),
+    aiPick('ou', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'UNDER', 'O/U 5.5'),
+    aiPick('odds', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'OVER', '-110'),
+    aiPick('oddsline', 'NHL', 'Dallas Stars', 'Ottawa Senators', 'SPREAD', '-110'),
+    aiPick('zero', 'NBA', 'Oklahoma City Thunder', 'Miami Heat', 'UNDER', '220.5'),
+  ]);
+  await run();
+  assert.deepEqual(Object.fromEntries(harness().db.rows('ai_picks').map((x) => [x.id, x.result])),
+    { split: 'PENDING', both: 'WIN', ou: 'LOSS', odds: 'PENDING', oddsline: 'PENDING', zero: 'PENDING' });
+});
+
+test('a failed read of the stored scores is reported', async () => {
+  harness().db.fail({ table: 'hb_games' });
+  const body = await (await run()).json();
+  assert.ok(body.aiPicks.scoreReadErrors > 0);
+});

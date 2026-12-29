@@ -245,8 +245,8 @@ const ODDS_FEED_SPORT: Record<string, string> = {
   NCAAB: 'basketball_ncaab', NHL: 'icehockey_nhl', MLB: 'baseball_mlb',
 };
 
-/** Final scores of one Eastern date from hb_games. ESPN refuses the production server (403, seen 2026-12-28). */
-async function fetchStoredFinals(db: SupabaseClient, sport: string, date: string): Promise<GameScore[]> {
+/** Final scores of one Eastern date from hb_games; null when it could not be read. ESPN refuses the production server (403, seen 2026-12-28). */
+async function fetchStoredFinals(db: SupabaseClient, sport: string, date: string): Promise<GameScore[] | null> {
   const day = Date.parse(`${date}T00:00:00Z`);
   if (!ODDS_FEED_SPORT[sport] || !Number.isFinite(day)) return [];
   const { data, error } = await db
@@ -258,10 +258,11 @@ async function fetchStoredFinals(db: SupabaseClient, sport: string, date: string
     .lt('commence_time', new Date(day + 30 * 3600_000).toISOString());
   if (error || !data) {
     console.error(`Stored ${sport} scores could not be read:`, error?.message);
-    return [];
+    return null;
   }
   return data
-    .filter((g) => typeof g.home_score === 'number' && typeof g.away_score === 'number' && toEasternDate(g.commence_time) === date)
+    .filter((g) => typeof g.home_score === 'number' && typeof g.away_score === 'number' && toEasternDate(g.commence_time) === date
+      && g.home_score + g.away_score > 0) // 0-0 is a game without a score in every sport here
     .map((g) => ({
       homeTeam: g.home_team, homeScore: g.home_score, awayTeam: g.away_team, awayScore: g.away_score,
       completed: true, total: g.home_score + g.away_score,
@@ -278,26 +279,36 @@ function isTeam(pickName: string, gameName: string, sport: string): boolean {
 }
 
 /**
- * The game a pick is about, and the picked side. BOTH teams must match: picks written from an old schedule
+ * The games a pick is about, and the picked side. BOTH teams must match: picks written from an old schedule
  * (every one from Nov 24 to Dec 28, 2026) name a team that played that day, but against someone else.
  */
-function findPickedGame(
+function findPickedGames(
   pick: { team?: string | null; opponent?: string | null; sport: string }, games: GameScore[],
-): { game: GameScore; isHome: boolean } | null {
+): Array<{ game: GameScore; isHome: boolean }> {
   const { team, opponent, sport } = pick;
-  if (!team || !opponent) return null;
-  for (const game of games) {
-    if (isTeam(team, game.homeTeam, sport) && isTeam(opponent, game.awayTeam, sport)) return { game, isHome: true };
-    if (isTeam(team, game.awayTeam, sport) && isTeam(opponent, game.homeTeam, sport)) return { game, isHome: false };
-  }
-  return null;
+  if (!team || !opponent) return [];
+  return games.flatMap((game): Array<{ game: GameScore; isHome: boolean }> => {
+    if (isTeam(team, game.homeTeam, sport) && isTeam(opponent, game.awayTeam, sport)) return [{ game, isHome: true }];
+    if (isTeam(team, game.awayTeam, sport) && isTeam(opponent, game.homeTeam, sport)) return [{ game, isHome: false }];
+    return [];
+  });
 }
 
-/** Moneyline and spread for a known side. */
-function gradeSide(betType: string, line: string | undefined, isHome: boolean, game: GameScore): GradeResult {
-  const parsed = betType === 'SPREAD' ? parseLine(line) : { value: 0 };
-  if (!parsed) return 'PENDING';
-  const margin = (isHome ? game.homeScore - game.awayScore : game.awayScore - game.homeScore) + parsed.value;
+/** Grade from the bet type and a plain line. The model writes the line as text: odds or anything unclear stay pending. */
+function gradeAIPick(betType: string, line: string | null | undefined, isHome: boolean, game: GameScore): GradeResult {
+  const text = (line ?? '').trim();
+  let margin: number;
+  if (betType === 'OVER' || betType === 'UNDER') {
+    const total = Number(text.match(/^(?:o\/u|over|under|o|u)?\s*(\d+(?:\.\d+)?)$/i)?.[1]);
+    if (!(total > 0)) return 'PENDING';
+    margin = betType === 'OVER' ? game.total - total : total - game.total;
+  } else if (betType === 'ML' || betType === 'SPREAD') {
+    const spread = betType === 'ML' || /^(?:pk|pick)$/i.test(text) ? 0 : /^[+-]?\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
+    if (!(Math.abs(spread) < 100)) return 'PENDING';
+    margin = (isHome ? game.homeScore - game.awayScore : game.awayScore - game.homeScore) + spread;
+  } else {
+    return 'PENDING'; // NRFI/YRFI, K props and player props need more than the final score
+  }
   return margin === 0 ? 'PUSH' : margin > 0 ? 'WIN' : 'LOSS';
 }
 
@@ -437,6 +448,7 @@ export async function GET(request: Request) {
     let aiGraded = 0;
     let aiWins = 0;
     let aiLosses = 0;
+    let scoreReadErrors = 0;
 
     const { data: pendingAI } = await db
       .from('ai_picks')
@@ -452,19 +464,15 @@ export async function GET(request: Request) {
           const [espn, stored] = await Promise.all([
             fetchCompletedGames(pick.sport, pick.pick_date), fetchStoredFinals(db, pick.sport, pick.pick_date),
           ]);
-          finals.set(key, [...new Set(espn.values()), ...stored]);
+          if (!stored) scoreReadErrors++;
+          finals.set(key, [...new Set(espn.values()), ...(stored ?? [])]);
         }
-        const found = findPickedGame(pick, finals.get(key) ?? []);
-        if (!found) continue;
-        const { game, isHome } = found;
-
-        // NRFI/YRFI, K props and player props need more than the final score: they stay pending.
-        const betType = (pick.bet_type || '').toUpperCase();
-        let result: GradeResult = 'PENDING';
-        if (betType === 'ML' || betType === 'SPREAD') result = gradeSide(betType, pick.line, isHome, game);
-        else if (betType === 'OVER' || betType === 'UNDER') result = gradeOverUnder(pick.line, betType, game);
-
-        if (result === 'PENDING') continue;
+        // Two games of the same teams on one date (or one game from both sources): only a result they share counts.
+        const matches = findPickedGames(pick, finals.get(key) ?? []);
+        const results = new Set(matches.map((m) => gradeAIPick((pick.bet_type || '').toUpperCase(), pick.line, m.isHome, m.game)));
+        const [result] = results;
+        if (results.size !== 1 || result === 'PENDING') continue;
+        const { game } = matches[0];
 
         const finalScore = `${game.awayTeam} ${game.awayScore} @ ${game.homeTeam} ${game.homeScore}`;
 
@@ -525,6 +533,7 @@ export async function GET(request: Request) {
         graded: aiGraded,
         wins: aiWins,
         losses: aiLosses,
+        scoreReadErrors, // above 0: hb_games could not be read, so "graded 0" proves nothing
       },
       picks: gradedPicks,
       duration: Date.now() - startTime,
