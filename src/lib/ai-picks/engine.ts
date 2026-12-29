@@ -17,6 +17,7 @@ import { getServiceRoleClient } from '@/lib/supabase/service';
 import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
 import { postToDiscordWebhook, type DiscordDelivery } from '@/lib/utils/discord';
+import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
 import { consensusSection } from '@/lib/ai-picks/consensus-section';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -56,10 +57,12 @@ function buildPickSystemPrompt(): string {
 
 RULES:
 - Use ONLY the data provided. Never invent stats, odds, or games.
+- Pick only teams that play in the schedule sections (today's games).
+- For PROP, team is the player's team, never the player.
 - Output ONLY a JSON array. No markdown, no prose, no explanation outside the JSON.
 - Each pick must have a clear, specific bet (team + line or prop + line).
 - Confidence 1-10: 10 = near-lock (5+ cappers agree + market data confirms), 1 = speculative.
-- Generate 8-15 picks total across all available sports and bet types.
+- Generate up to 15 picks total across all available sports and bet types. On a short slate give fewer, never filler.
 - Prioritize picks where MULTIPLE signals align (consensus + market prices + stats).
 - Include a mix: 3-5 high confidence (7-10), 3-5 medium (5-6), 2-3 value plays (3-4).
 - Only pick sports that appear in the data. If MLB data is present: K props, NRFI/YRFI and game totals are allowed.
@@ -153,7 +156,7 @@ function buildPickUserPrompt(data: ReportContext): string {
     sections.push('Note: Polymarket odds reflect where real money is placed. Use as confirmation/contradiction of other signals.');
   }
 
-  sections.push('\n---\nGenerate 8-15 structured picks as a JSON array. Output ONLY valid JSON, no markdown fences.');
+  sections.push('\n---\nGenerate up to 15 structured picks as a JSON array. Output ONLY valid JSON, no markdown fences.');
 
   return sections.join('\n');
 }
@@ -323,7 +326,13 @@ export async function generateAIPicks(force = false): Promise<EngineResult> {
   const raw = await callModel(system, user, { maxTokens: 6000 });
 
   // Parse and validate
-  const picks = parsePicks(raw);
+  const parsed = parsePicks(raw);
+  // Last gate before the site: the team must really play today.
+  const { filtered: picks, rejected } = await filterToTodaysGamesAsync(parsed);
+  if (rejected.length) {
+    console.warn(`[ai-picks] ${rejected.length} pick(s) dropped, team not playing today: ${rejected.map((r) => `${r.sport} ${r.team}`).join(', ')}`);
+  }
+  if (picks.length === 0) throw new Error(`None of ${parsed.length} AI picks is for a game today`);
 
   // Save first: picks that did not reach the site must not go out on Discord (a retry would
   // post them twice). A Discord failure never fails the run; it is reported in `discord`.

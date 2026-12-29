@@ -1,8 +1,10 @@
 [Unit]
-Description=DailyAI: write today's consensus blog recap (10:40 ET daily, free: data template)
+Description=DailyAI: write today's consensus blog recap (10:40 ET daily, retried every 2 h until 18:40, free: data template)
 
 [Timer]
-OnCalendar=*-*-* 10:40:00 America/New_York
+# Later runs are no-ops once today's post exists. Consensus often forms after 10:40, so one run a day
+# loses posts. Last hour = RECAP_FINAL_HOUR_ET in dailyai-job.sh (a test pins it).
+OnCalendar=*-*-* 10,12,14,16,18:40:00 America/New_York
 Persistent=true
 AccuracySec=1min
 Unit=dailyai-cron@blog-recap.service

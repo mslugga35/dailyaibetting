@@ -254,7 +254,7 @@ next_utc() { # $1 OnCalendar, $2 base time (UTC) -> next elapse in UTC
   # A non-UTC local zone makes systemd print the "(in UTC)" line; on a UTC host (CI runners) it is omitted.
   TZ=America/New_York systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
 }
-for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
+for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10,12,14,16,18:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
   IFS='|' read -r job t winter summer <<< "$spec"
   oncal="$(sed -n 's/^OnCalendar=//p' "$SRC/dailyai-$job.timer")"
   check "$job timer is '*-*-* $t America/New_York'" [ "$oncal" = "*-*-* $t America/New_York" ]
@@ -263,6 +263,9 @@ for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "
   check "$job winter (EST) fires $winter UTC [$w]" bash -c "[[ '$w' == *' $winter:00 UTC' ]]"
   check "$job summer (EDT) fires $summer UTC [$s]" bash -c "[[ '$s' == *' $summer:00 UTC' ]]"
 done
+recap_last="$(sed -n 's/^OnCalendar=.* .*,\([0-9]*\):40:00 .*/\1/p' "$SRC/dailyai-blog-recap.timer")"
+runner_last="$(sed -n 's/^RECAP_FINAL_HOUR_ET=.*:-\([0-9]*\)}.*/\1/p' "$SRC/dailyai-job.sh")"
+check "blog-recap last try [$recap_last] = the runner's final hour [$runner_last]" [ -n "$recap_last" -a "$recap_last" = "$runner_last" ]
 d1="$(next_utc '*-*-* 03:15:00 America/New_York' '2027-03-14 05:00:00 UTC')"
 check "grading still runs on spring-forward day 2027-03-14 [$d1]" bash -c "[[ '$d1' == 'Sun 2027-03-14 07:15:00 UTC' ]]"
 d2="$(next_utc '*-*-* 03:15:00 America/New_York' '2027-11-07 04:00:00 UTC')"

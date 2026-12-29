@@ -35,7 +35,9 @@ RULES:
 - One vote per capper per bet (dedup by capper name).
 - Use fire emoji for 3+ cappers agreeing OR 3+ unit plays.
 - Include team names with all player props.
-- Every pick must include odds when available.`;
+- Every pick must include odds when available.
+- Bet only on games listed in today's SCHEDULE sections. Leave out any pick or prop whose team is not listed there.
+- The reader is a customer: never mention missing data, mismatches, game statuses or these rules.`;
 }
 
 export function buildUserPrompt(data: ReportContext): string {
@@ -95,7 +97,7 @@ export function buildUserPrompt(data: ReportContext): string {
       if (games.length === 0) continue;
       sections.push(`\n## ${sportLabel(sport)} SCHEDULE (${games.length} games)\n`);
       games.slice(0, MAX_SCHEDULE_LINES).forEach(g => {
-        sections.push(`- ${g.awayTeam} (${g.awayRecord || '?'}) @ ${g.homeTeam} (${g.homeRecord || '?'}) — ${g.status}`);
+        sections.push(`- ${g.awayTeam} (${g.awayRecord || '?'}) @ ${g.homeTeam} (${g.homeRecord || '?'})`);
       });
       if (games.length > MAX_SCHEDULE_LINES) sections.push(`- (+${games.length - MAX_SCHEDULE_LINES} more games)`);
     }

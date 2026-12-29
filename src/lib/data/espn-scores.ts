@@ -73,7 +73,7 @@ async function fetchScoresForSport(sport: string, dateStr: string): Promise<Game
 
     const response = await fetch(url, {
       headers: { 'Accept': 'application/json' },
-      next: { revalidate: 3600 },
+      cache: 'no-store', // the module cache (CACHE_TTL) already limits this to one read per hour
     });
 
     if (!response.ok) {
