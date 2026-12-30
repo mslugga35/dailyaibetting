@@ -31,6 +31,7 @@ import {
   NormalizedPick,
 } from '@/lib/consensus/consensus-builder';
 import { filterToTodaysGamesAsync, getTodaysScheduleSummary } from '@/lib/consensus/game-schedule';
+import { withoutOffMarketRows } from '@/lib/consensus/market-check';
 import { getYesterdaysScores, gradeConsensus } from '@/lib/data/espn-scores';
 import { getTodayET, getYesterdayET } from '@/lib/utils/date';
 import { logger } from '@/lib/utils/logger';
@@ -232,7 +233,7 @@ export async function GET(request: Request) {
  */
 async function handleHbToday(sport: string | null, minCappers: number, userIsPremium: boolean, entitlement: Entitlement) {
   const today = getTodayET();
-  const rows = await fetchHbConsensus([today], { minCappers: 2 });
+  const rows = await withoutOffMarketRows(await fetchHbConsensus([today], { minCappers: 2 }));
   const all = rows.map(toConsensusPick);
   // Free picks are chosen from the WHOLE board, so a pick is free (or Pro) on every page.
   const formattedAll = formatConsensusOutput(all);
@@ -285,7 +286,7 @@ async function handleHbToday(sport: string | null, minCappers: number, userIsPre
  */
 async function handleHbYesterday(sport: string | null, minCappers: number, userIsPremium: boolean, entitlement: Entitlement) {
   const yesterday = getYesterdayET();
-  const rows = await fetchHbConsensus([yesterday], { minCappers: 2 });
+  const rows = await withoutOffMarketRows(await fetchHbConsensus([yesterday], { minCappers: 2 }), yesterday);
   const resultOf = new Map(rows.map((r) => [r.group_key, toLetterResult(r.result)]));
   const all = rows.map(toConsensusPick);
   const formattedAll = formatConsensusOutput(all);

@@ -20,6 +20,8 @@ export interface RawPick {
   service: string; // Capper name
   pick: string;
   runDate?: string;
+  /** hb_picks.bet_category ("first_half_spread", "team_total", ...), when the source has one */
+  betCategory?: string;
 }
 
 export interface NormalizedPick {
@@ -33,6 +35,7 @@ export interface NormalizedPick {
   matchup: string;
   originalPick: string;
   date: string;
+  betCategory?: string;
 }
 
 export interface ConsensusPick {
@@ -419,6 +422,7 @@ function rawToNormalized(pick: RawPick, index: number): NormalizedPick {
     matchup: pick.matchup,
     originalPick: pick.pick,
     date: pick.date,
+    ...(pick.betCategory ? { betCategory: pick.betCategory } : {}),
   };
 }
 

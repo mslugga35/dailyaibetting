@@ -19,6 +19,7 @@
 import { getSupabaseAdmin } from '@/lib/api-helpers';
 import { getTodayET, getYesterdayET, toEasternDate } from '@/lib/utils/date';
 import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
+import { holdBackOffMarket, loadMarketGames, withoutOffMarketRows, type MarketGame } from '@/lib/consensus/market-check';
 import { getConsensusSource, fetchHbConsensus, toConsensusPick } from '@/lib/data/hb-consensus';
 import type { SharedConsensusLite } from '@/lib/ai-picks/consensus-section';
 import {
@@ -36,6 +37,8 @@ export interface ReportContext {
   espnSchedule: Record<string, ESPNGame[]>;
   polymarket: Array<{ question: string; probability: number; volume24hr: number }>;
   kalshi: KalshiMarket[];
+  /** today's games with the market's spread (home side) and total */
+  market?: MarketGame[];
   /** sport keys (hb_sport_type) the report covers today, from ./season.ts */
   inSeasonSports: string[];
   /** sport key → why it is in or out today */
@@ -98,7 +101,7 @@ async function collectExpertPicks(): Promise<ReportContext['expertPicks']> {
 
     const { data: picks, error } = await supabase
       .from('hb_picks')
-      .select('sport, team, opponent, pick_type, line, odds, units, capper_id, posted_at')
+      .select('sport, team, opponent, pick_type, line, odds, units, capper_id, posted_at, bet_category')
       .gte('posted_at', `${yesterday}T20:00:00`)
       .lte('posted_at', `${today}T23:59:59`)
       .order('posted_at', { ascending: false })
@@ -121,6 +124,8 @@ async function collectExpertPicks(): Promise<ReportContext['expertPicks']> {
 
     const enriched = picks.map(p => ({
       ...p,
+      // Without this a first-half line reads like a full-game line.
+      line: p.line && /^first_half/.test(p.bet_category ?? '') && !/half|1h/i.test(p.line) ? `${p.line} (first half)` : p.line,
       // hb_picks.odds is numeric; the prompt only interpolates it, so the text is unchanged
       odds: p.odds == null ? null : String(p.odds),
       posted_at: p.posted_at ?? '', // never null here: the query filters on a posted_at range
@@ -500,7 +505,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 async function collectSharedConsensus(): Promise<SharedConsensusLite[] | null> {
   if (getConsensusSource() !== 'hb') return null;
   try {
-    const rows = await fetchHbConsensus([getTodayET()], { minCappers: 2 });
+    const rows = await withoutOffMarketRows(await fetchHbConsensus([getTodayET()], { minCappers: 2 }));
     return rows.map(toConsensusPick).map((c) => ({
       sport: c.sport, bet: c.bet, capperCount: c.capperCount, cappers: c.cappers, opposingCount: c.opposingCount, tier: c.tier,
     }));
@@ -584,9 +589,32 @@ export function countPicksBySport(picks: Array<{ sport: string | null }>): Recor
   return counts;
 }
 
+/** Market lines for the prompt and the check. Unreadable = none: our own picks are then held back (engine.ts). */
+async function collectMarket(): Promise<MarketGame[]> {
+  try { return await loadMarketGames(); } catch (e) { console.warn(`[daily-ai-picks] ${String(e)}`); return []; }
+}
+
+/**
+ * 2026-12-30: an NFL player prop was in the report on a day without NFL games. Football is scheduled a week ahead,
+ * so when other games are known for today and none is football, there is none. (Other sports can arrive late.)
+ */
+function dropFootballPropsWithoutGames(expertPicks: ReportContext['expertPicks'], schedule: Record<string, ESPNGame[]>, market: MarketGame[]): ReportContext['expertPicks'] {
+  if (market.length === 0) return expertPicks;
+  const idle = ['nfl', 'ncaaf'].filter((s) => !schedule[s]?.length && !market.some((g) => g.sport === s));
+  const picks = expertPicks.picks.filter((p) => !(p.pick_type === 'prop' && idle.includes(p.sport)));
+  return picks.length === expertPicks.picks.length ? expertPicks : { picks, capperCount: new Set(picks.map((p) => p.capper_name)).size };
+}
+
+/** An expert line far from the market is a reading mistake, not advice: it must not reach the model. */
+function dropOffMarketPicks(expertPicks: ReportContext['expertPicks'], market: MarketGame[]): ReportContext['expertPicks'] {
+  const { kept, held } = holdBackOffMarket(expertPicks.picks, market, { strict: false });
+  return held.length ? { picks: kept, capperCount: new Set(kept.map((p) => p.capper_name)).size } : expertPicks;
+}
+
 export async function collectAllData(now: Date = new Date()): Promise<ReportContext> {
   // Phase 1: what decides the season (ESPN + today's picks), plus anything sport-agnostic.
-  const [rawPicks, espn, polymarket, sharedConsensus] = await Promise.all([
+  const [market, rawPicks, espn, polymarket, sharedConsensus] = await Promise.all([
+    withTimeout(collectMarket(), 15000, []),
     withTimeout(collectExpertPicks().then(keepTodaysPicks), 30000, { picks: [], capperCount: 0 }),
     withTimeout(collectESPN(), 15000, { schedule: {}, signals: {} } as ESPNResult),
     withTimeout(collectPolymarket(), 15000, []),
@@ -612,7 +640,8 @@ export async function collectAllData(now: Date = new Date()): Promise<ReportCont
       weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
       timeZone: 'America/New_York',
     }),
-    expertPicks: await dropIdlePlayers(filterPicksToSeason(rawPicks, inSeason), players),
+    expertPicks: dropOffMarketPicks(dropFootballPropsWithoutGames(await dropIdlePlayers(filterPicksToSeason(rawPicks, inSeason), players), espnSchedule, market), market),
+    market,
     sharedConsensus,
     prizePicks,
     mlbSchedule,

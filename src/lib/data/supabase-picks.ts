@@ -159,11 +159,12 @@ function hbPickToRawPick(pick: any, dateStr: string, gameMap?: Map<string, GameR
     service: capperName,
     pick: pickText,
     runDate: dateStr,
+    betCategory: pick.bet_category ?? undefined,
   };
 }
 
 const PICK_SELECT = `
-  id, sport, team, opponent, pick_type, line, odds, units, source, posted_at, created_at, matched_game_id,
+  id, sport, team, opponent, pick_type, line, odds, units, source, posted_at, created_at, matched_game_id, bet_category,
   capper:hb_cappers(name)
 `;
 

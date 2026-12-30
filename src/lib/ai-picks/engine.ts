@@ -18,6 +18,8 @@ import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
 import { postToDiscordWebhook, type DiscordDelivery } from '@/lib/utils/discord';
 import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
+import { holdBackOffMarket } from '@/lib/consensus/market-check';
+import { marketNote } from '@/lib/daily-ai-picks/prompt';
 import { consensusSection } from '@/lib/ai-picks/consensus-section';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -58,6 +60,7 @@ function buildPickSystemPrompt(): string {
 RULES:
 - Use ONLY the data provided. Never invent stats, odds, or games.
 - Pick only teams that play in the schedule sections (today's games).
+- A SPREAD, OVER or UNDER needs a game with a market line, and its line must be close to that market line.
 - For PROP, team is the player's team, never the player.
 - Output ONLY a JSON array. No markdown, no prose, no explanation outside the JSON.
 - Each pick must have a clear, specific bet (team + line or prop + line).
@@ -114,7 +117,7 @@ function buildPickUserPrompt(data: ReportContext): string {
     for (const [sport, games] of Object.entries(data.espnSchedule)) {
       if (games.length === 0) continue;
       sections.push(`\n## ${sport.toUpperCase()} (${games.length} games)`);
-      games.forEach(g => sections.push(`- ${g.awayTeam} @ ${g.homeTeam}`));
+      games.forEach(g => sections.push(`- ${g.awayTeam} @ ${g.homeTeam}${marketNote(data.market, sport, g)}`));
     }
   }
 
@@ -328,11 +331,13 @@ export async function generateAIPicks(force = false): Promise<EngineResult> {
   // Parse and validate
   const parsed = parsePicks(raw);
   // Last gate before the site: the team must really play today.
-  const { filtered: picks, rejected } = await filterToTodaysGamesAsync(parsed);
+  const { filtered: playing, rejected } = await filterToTodaysGamesAsync(parsed);
   if (rejected.length) {
     console.warn(`[ai-picks] ${rejected.length} pick(s) dropped, team not playing today: ${rejected.map((r) => `${r.sport} ${r.team}`).join(', ')}`);
   }
-  if (picks.length === 0) throw new Error(`None of ${parsed.length} AI picks is for a game today`);
+  // And a spread or total must fit the market. Without a market line it cannot be checked, so it is not published.
+  const { kept: picks, held } = holdBackOffMarket(playing, context.market ?? [], { strict: true });
+  if (picks.length === 0) throw new Error(`None of ${parsed.length} AI picks can be published: ${rejected.length} not for a game today, ${held.filter((h) => h.why === 'off').length} far from the market, ${held.filter((h) => h.why === 'unknown').length} without a market line to check`);
 
   // Save first: picks that did not reach the site must not go out on Discord (a retry would
   // post them twice). A Discord failure never fails the run; it is reported in `discord`.

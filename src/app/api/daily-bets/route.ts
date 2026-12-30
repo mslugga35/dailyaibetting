@@ -17,6 +17,7 @@ import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getTodayAIPicks } from '@/lib/ai-picks/engine';
 import { getTodayET } from '@/lib/utils/date';
+import { withoutOffMarketRows } from '@/lib/consensus/market-check';
 import { getConsensusSource, fetchHbConsensus, toConsensusPick, toNormalizedPicks } from '@/lib/data/hb-consensus';
 import { logger } from '@/lib/utils/logger';
 import { rateLimitGuard, isCronAuthorized } from '@/lib/api-helpers';
@@ -121,7 +122,7 @@ export async function GET(request: Request) {
     let todaysPicks: ReturnType<typeof normalizePicks>;
     let formatted: ReturnType<typeof formatConsensusOutput>;
     if (getConsensusSource() === 'hb') {
-      const rows = await fetchHbConsensus([getTodayET()], { minCappers: 2 });
+      const rows = await withoutOffMarketRows(await fetchHbConsensus([getTodayET()], { minCappers: 2 }));
       todaysPicks = toNormalizedPicks(rows);
       formatted = formatConsensusOutput(rows.map(toConsensusPick));
     } else {

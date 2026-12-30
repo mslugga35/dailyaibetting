@@ -7,7 +7,7 @@ Each timer calls one cron route on the app over loopback (`127.0.0.1:3103`) with
 | Timer | When (America/New_York, DST-aware) | Route | Cost |
 |---|---|---|---|
 | `dailyai-grade-picks` | 03:15 daily | `/api/cron/grade-picks` | free (ESPN scores) |
-| `dailyai-ai-picks` | 10:00 daily | `/api/cron/ai-picks` | paid: Claude API Sonnet 4.6 (included Max-plan API credit) |
+| `dailyai-ai-picks` | 10:05 daily | `/api/cron/ai-picks` | paid: Claude API Sonnet 4.6 (included Max-plan API credit) |
 | `dailyai-daily-report` | 10:20 daily | `/api/cron/daily-ai-picks` | paid: Claude API Sonnet 4.6 (+ posts to Discord if `DISCORD_CONSENSUS_WEBHOOK_URL` is set) |
 | `dailyai-blog-recap` | 10:40 daily, retried 12:40 / 14:40 / 16:40 / 18:40 until written (one post per ET day; later runs are no-ops). No fire picks by 18:40 = one Telegram notice | `/api/cron/generate-blog-recap` | free (data template, no model; since 2026-11-24) |
 | `dailyai-delivery-check` | 11:00 daily | `/api/daily-bets` (read-only) | free. One alert if today's report or AI picks are missing from the site, or the report from Discord (AI picks are website only) |
