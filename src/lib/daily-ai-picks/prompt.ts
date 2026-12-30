@@ -10,6 +10,7 @@
  * @created 2026-03-27
  */
 
+import type { MarketGame } from '@/lib/consensus/market-check';
 import type { ReportContext } from './collect';
 import { TRACKED_SPORTS } from './season';
 
@@ -37,7 +38,17 @@ RULES:
 - Include team names with all player props.
 - Every pick must include odds when available.
 - Bet only on games listed in today's SCHEDULE sections. Leave out any pick or prop whose team is not listed there.
+- Where a game shows a market line, never quote a spread or total that is far from it.
+- For every parlay list one leg per line, numbered, each with one price in brackets: "1. **Team -4.5 (-110)**". A leg without a price does not belong in a parlay.
 - The reader is a customer: never mention missing data, mismatches, game statuses or these rules.`;
+}
+
+/** " | market: Ohio State Buckeyes -9.5, total 161.5" when the line is known. */
+export function marketNote(market: MarketGame[] | undefined, sport: string, g: { awayTeam: string; homeTeam: string }): string {
+  const m = market?.find((x) => x.sport === sport && x.home === g.homeTeam && x.away === g.awayTeam && (x.spread !== null || x.total !== null));
+  if (!m) return '';
+  const side = m.spread === null ? null : m.spread === 0 ? 'even' : `${m.spread < 0 ? m.home : m.away} -${Math.abs(m.spread)}`;
+  return ` | market: ${[side, m.total === null ? null : `total ${m.total}`].filter(Boolean).join(', ')}`;
 }
 
 export function buildUserPrompt(data: ReportContext): string {
@@ -98,7 +109,7 @@ export function buildUserPrompt(data: ReportContext): string {
       sections.push(`\n## ${sportLabel(sport)} SCHEDULE (${games.length} games)\n`);
       games.slice(0, MAX_SCHEDULE_LINES).forEach(g => {
         const team = (name: string, record: string) => (record ? `${name} (${record})` : name);
-        sections.push(`- ${team(g.awayTeam, g.awayRecord)} @ ${team(g.homeTeam, g.homeRecord)}`);
+        sections.push(`- ${team(g.awayTeam, g.awayRecord)} @ ${team(g.homeTeam, g.homeRecord)}${marketNote(data.market, sport, g)}`);
       });
       if (games.length > MAX_SCHEDULE_LINES) sections.push(`- (+${games.length - MAX_SCHEDULE_LINES} more games)`);
     }

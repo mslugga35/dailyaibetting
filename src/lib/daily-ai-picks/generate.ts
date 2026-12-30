@@ -20,6 +20,7 @@ import { getServiceRoleClient } from '@/lib/supabase/service';
 import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
 import { validateParlayMath } from './parlay-math';
+import { settleParlays } from './parlay-totals';
 import { classifyReport } from './report-sanity';
 
 /**
@@ -173,10 +174,13 @@ export async function generateFreshReport(): Promise<GenerateResult> {
 
   // The model compounds parlay odds wrong intermittently (HB measured a 12-leg
   // parlay quoted at "+150 to +250" when it was +1099). Correct inline.
-  const { issues, corrected: report } = validateParlayMath(rawReport);
+  const { issues, corrected } = validateParlayMath(rawReport);
   if (issues.length) {
     console.warn(`[daily-ai-picks] ${issues.length} parlay figure(s) corrected inline`);
   }
+  // Then every parlay total and payout is calculated from the legs' own prices.
+  const { report, settled, removed } = settleParlays(corrected);
+  console.log(`[daily-ai-picks] parlay totals calculated: ${settled}, left out (a leg without a clear price): ${removed}`);
 
   await cacheReport(report, context);
 
