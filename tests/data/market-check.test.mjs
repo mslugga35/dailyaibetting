@@ -43,7 +43,7 @@ test('spread, total and side limits', () => {
     ['ok', spread('Florida Panthers', '+1.5', 'NHL')], ['off', spread('Florida Panthers', '-5.5', 'NHL')],
     ['ok', spread('Oregon', '+9.5')], ['off', spread('Oregon', '-4.5')], // the Ducks, never Oregon State or Western Oregon
     ['ok', spread('Blue Devils', '-20')], ['off', spread('Blue Devils', '+10.5')],
-    ['off', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'spread' }], ['unknown', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'first_half_spread' }],
+    ['off', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'spread' }], ['off', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'game' }], ['unknown', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'first_half_spread' }],
     ['unknown', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '72.5', bet_category: 'team_total' }], ['unknown', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '72.5' }],
     ['off', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '185' }], ['ok', { sport: 'ncaab', team: 'Duke', betType: 'OVER', line: '155' }],
     ['unknown', spread('Oregon State Beavers', '-20')], ['unknown', spread('Celtics', '-12.5', 'NBA')], ['unknown', spread('Lakers', '-3', 'NBA')], ['unknown', spread('Oregon Ducks', null)],
@@ -147,7 +147,7 @@ test('a nickname two teams share: held back only when the line is wrong for both
 test('single expert picks (the Pro feed): today\'s wrong line goes, half-time bets and other days stay', async () => {
   harness().db.seed('hb_games', [stored('a', 'basketball_ncaab', 'Oregon Ducks', 'Ohio State Buckeyes', { closing_spread: -9.5 })]);
   const p = (line, x = {}) => ({ sport: 'NCAAB', team: 'Oregon Ducks', standardizedTeam: 'Oregon Ducks', betType: 'SPREAD', line, date: today, originalPick: `Oregon ${line}`, ...x });
-  const rows = [p('-4.5'), p('+9.5'), p('-4.5', { originalPick: 'Oregon 1H -4.5' }), p('-4.5', { date: '2026-12-01' }), p('ML', { betType: 'ML' })];
+  const rows = [p('-4.5'), p('+9.5'), p('-4.5', { originalPick: 'Oregon 1H -4.5' }), p('-4.5', { betCategory: 'first_half_spread' }), p('-4.5', { date: '2026-12-01' }), p('ML', { betType: 'ML' })];
   assert.deepEqual(await quietly(() => m.withoutOffMarketPicks(rows)), rows.slice(1));
   harness().db.fail({ table: 'hb_games' });
   assert.deepEqual(await quietly(() => m.withoutOffMarketPicks(rows)), rows);
@@ -171,6 +171,9 @@ test('parlay wording: winnings and payout, even money, legs as bullets, a missin
   assert.match(two('- $10 bet pays ~$99'), /\$10 bet pays \$38\.18/);
   assert.match(two('- $10 wins ~$99'), /\$10 wins \$28\.18/);
   assert.match(two('- $10 to win $99'), /\$10 to win \$28\.18/);
+  assert.match(two('- $10 bet wins $99 total payout'), /\$38\.18 total payout/);
+  assert.doesNotMatch(two('- Combined: 9x', '1. A ML, a strong +EV spot\n2. B (-110)'), /Combined/);
+  assert.match(settleParlays('## Dec 30 Team Parlay\n1. A (-110)\n2. B (+100)\n- Combined: 9x\n').report, /3\.82x/);
   assert.match(two('- $10 → $99 profit'), /\$28\.18 profit/);
   assert.match(two('- $10 bet pays $99 for a $89 profit'), /^\*\$10 bet pays \$38\.18\*$/m);
   assert.match(two('- Combined: 9x', '1. A (-110)\n2. B (EVEN)'), /3\.82x/);

@@ -254,7 +254,7 @@ next_utc() { # $1 OnCalendar, $2 base time (UTC) -> next elapse in UTC
   # A non-UTC local zone makes systemd print the "(in UTC)" line; on a UTC host (CI runners) it is omitted.
   TZ=America/New_York systemd-analyze calendar --base-time="$2" "$1" 2>/dev/null | sed -n 's/.*(in UTC): //p' | head -1
 }
-for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:00:00|15:00|14:00" "daily-report|10:20:00|15:20|14:20" "blog-recap|10,12,14,16,18:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
+for spec in "grade-picks|03:15:00|08:15|07:15" "ai-picks|10:05:00|15:05|14:05" "daily-report|10:20:00|15:20|14:20" "blog-recap|10,12,14,16,18:40:00|15:40|14:40" "delivery-check|11:00:00|16:00|15:00"; do
   IFS='|' read -r job t winter summer <<< "$spec"
   oncal="$(sed -n 's/^OnCalendar=//p' "$SRC/dailyai-$job.timer")"
   check "$job timer is '*-*-* $t America/New_York'" [ "$oncal" = "*-*-* $t America/New_York" ]

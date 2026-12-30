@@ -171,7 +171,7 @@ except Exception: print("?")' "$after" "$BUDGET")"
 
 if [ "$JOB" = delivery-check ]; then
   # After downtime systemd starts every missed timer at once (Persistent=true). A late start waits a little, then
-  # for the shared paid-job lock, so it never checks a day whose 10:00 jobs are still catching up (review sqbmyg).
+  # for the shared paid-job lock, so it never checks a day whose morning jobs are still catching up (review sqbmyg).
   NOW_MIN_ET=$(( 10#$(TZ=America/New_York date +%H) * 60 + 10#$(TZ=America/New_York date +%M) ))
   if [ "$NOW_MIN_ET" -gt $(( 11 * 60 + 10 )) ]; then
     log "late start (catch-up): settling ${DAILYAI_CHECK_SETTLE_S:-300}s, then waiting for paid jobs"

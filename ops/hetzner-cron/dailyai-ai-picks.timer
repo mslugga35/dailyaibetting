@@ -1,8 +1,8 @@
 [Unit]
-Description=DailyAI: generate today's AI picks (10:00 ET daily, PAID: Claude API Sonnet, included credit)
+Description=DailyAI: generate today's AI picks (10:05 ET daily, after the market lines of 10:00, PAID: Claude API Sonnet, included credit)
 
 [Timer]
-OnCalendar=*-*-* 10:00:00 America/New_York
+OnCalendar=*-*-* 10:05:00 America/New_York
 Persistent=true
 AccuracySec=1min
 Unit=dailyai-cron@ai-picks.service

@@ -135,7 +135,8 @@ export interface CheckablePick {
   bet_category?: string | null;
 }
 
-const FULL_GAME = new Set(['', 'spread', 'game_total', 'total']);
+/** 'game' is the database default: no category was given. */
+const FULL_GAME = new Set(['', 'game', 'spread', 'game_total', 'total']);
 
 /** Compares one pick with the market. Only full-game spreads and totals have a line to compare: anything else is ok. */
 export function judgePick(pick: CheckablePick, games: MarketGame[]): MarketVerdict {
@@ -220,14 +221,14 @@ export async function withoutOffMarketRows<T extends ConsensusRowLike>(rows: T[]
 }
 
 /** The same for lists of single expert picks: only today's picks can be compared with today's lines. */
-export async function withoutOffMarketPicks<T extends { sport: string; team: string; standardizedTeam: string; betType: string; line?: string; date: string; originalPick: string }>(picks: T[]): Promise<T[]> {
+export async function withoutOffMarketPicks<T extends { sport: string; team: string; standardizedTeam: string; betType: string; line?: string; date: string; originalPick: string; betCategory?: string }>(picks: T[]): Promise<T[]> {
   const today = getTodayET();
   const partOfGame = /\b(?:1h|2h|1q|f5|tt|1st|first|half|quarter|team total)\b/i;
   const checkable = picks.filter((p) => p.date === today && !partOfGame.test(p.originalPick));
   if (checkable.length === 0) return picks;
   try {
     const { held } = holdBackOffMarket(
-      checkable.map((pick) => ({ pick, sport: pick.sport, team: pick.standardizedTeam || pick.team, betType: pick.betType, line: pick.line })),
+      checkable.map((pick) => ({ pick, sport: pick.sport, team: pick.standardizedTeam || pick.team, betType: pick.betType, line: pick.line, bet_category: pick.betCategory })),
       await loadMarketGames(), { strict: false });
     const off = new Set(held.map((h) => h.pick.pick));
     return picks.filter((p) => !off.has(p));

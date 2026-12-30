@@ -26,7 +26,7 @@ export function legPrice(text: string): number {
   const american = [...new Set([...text.replace(/[−–]/g, '-').matchAll(/(?<![\d.])[+-]\d{3,4}(?![\d.])(?!\s*(?:yards?|yds?|points?|pts|passing|rushing|receiving)\b)/g)].map((m) => m[0]))];
   if (american.length > 1) return NaN;
   if (american.length === 1) return americanToDecimal(american[0]);
-  if (/\b(?:EVEN|EV)\b/.test(text)) return 2;
+  if (/\(\s*(?:EVEN|EV)\s*\)|\bodds\**:?\**\s*(?:EVEN|EV)\b/i.test(text)) return 2;
   const listed = /(?:→|decimal:?)\s*\**(\d+\.\d+)\**x?\s*$/i.exec(text.trim())?.[1];
   const value = listed ? Number(listed) : NaN;
   return value > 1 ? value : NaN;
@@ -47,7 +47,7 @@ function settle(section: string): { text: string; result: 'settled' | 'removed' 
   const isPayout = (l: string) => !LEG.test(l) && PAYOUT.test(l);
   if (!lines.slice(1).some((l) => isTotal(l) || isPayout(l))) return none;
 
-  const legCount = Number(/(\d{1,2})[\s-]*(?:leg|team)/i.exec(lines[0])?.[1] ?? 0);
+  const legCount = Number(/\b(\d{1,2})(?:[\s-]*leg|-team)\b/i.exec(lines[0])?.[1] ?? 0);
   let legs = lines.map((l, i) => {
     if (!LEG.test(l)) return '';
     const next = lines.slice(i + 1).findIndex((x) => LEG.test(x) || isTotal(x));
@@ -85,7 +85,7 @@ function payoutLine(l: string, total: number): string {
   const stake = Number(PAYOUT.exec(l)![2]);
   // More than stake and payout ("pays $37 for a $27 profit"): write the line anew.
   if ((l.match(/\$\s?\d/g) ?? []).length > 2) return `*$${stake} bet pays ${money(stake * total)}*`;
-  const profit = /profit/i.test(l) || (/\bwins?\b/i.test(l) && !/\b(?:pays?|returns?)\b/i.test(l));
+  const profit = /profit/i.test(l) || (/\bwins?\b/i.test(l) && !/\b(?:pays?|returns?|total|payout)\b/i.test(l));
   return l.replace(PAYOUT, (_, lead: string) => `${lead.replace(/~$/, '')}${money(stake * (profit ? total - 1 : total))}`);
 }
 
