@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAllPicksFromSources } from '@/lib/data/google-sheets';
 import { normalizePicks } from '@/lib/consensus/consensus-builder';
 import { cleanFeedPicks } from '@/lib/data/feed-clean';
+import { withoutOffMarketPicks } from '@/lib/consensus/market-check';
 import { getTodayET } from '@/lib/utils/date';
 import { rateLimitGuard, parseIntParam, resolveUser } from '@/lib/api-helpers';
 import { isPremium, EntitlementUnavailableError } from '@/lib/auth/subscription';
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
 
     // Normalize picks
     // Strip prices / sportsbook names / status words from team text and drop non-picks.
-    let normalizedPicks = cleanFeedPicks(normalizePicks(rawPicks));
+    let normalizedPicks = await withoutOffMarketPicks(cleanFeedPicks(normalizePicks(rawPicks)));
 
     // Apply filters
     if (sport && sport !== 'ALL') {

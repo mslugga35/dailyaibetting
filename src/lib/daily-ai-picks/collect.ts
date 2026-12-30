@@ -37,9 +37,9 @@ export interface ReportContext {
   espnSchedule: Record<string, ESPNGame[]>;
   polymarket: Array<{ question: string; probability: number; volume24hr: number }>;
   kalshi: KalshiMarket[];
-  /** sport keys (hb_sport_type) the report covers today, from ./season.ts */
   /** today's games with the market's spread (home side) and total */
   market?: MarketGame[];
+  /** sport keys (hb_sport_type) the report covers today, from ./season.ts */
   inSeasonSports: string[];
   /** sport key → why it is in or out today */
   seasonReasons: Record<string, string>;
@@ -101,7 +101,7 @@ async function collectExpertPicks(): Promise<ReportContext['expertPicks']> {
 
     const { data: picks, error } = await supabase
       .from('hb_picks')
-      .select('sport, team, opponent, pick_type, line, odds, units, capper_id, posted_at')
+      .select('sport, team, opponent, pick_type, line, odds, units, capper_id, posted_at, bet_category')
       .gte('posted_at', `${yesterday}T20:00:00`)
       .lte('posted_at', `${today}T23:59:59`)
       .order('posted_at', { ascending: false })
@@ -124,6 +124,8 @@ async function collectExpertPicks(): Promise<ReportContext['expertPicks']> {
 
     const enriched = picks.map(p => ({
       ...p,
+      // Without this a first-half line reads like a full-game line.
+      line: p.line && /^first_half/.test(p.bet_category ?? '') && !/half|1h/i.test(p.line) ? `${p.line} (first half)` : p.line,
       // hb_picks.odds is numeric; the prompt only interpolates it, so the text is unchanged
       odds: p.odds == null ? null : String(p.odds),
       posted_at: p.posted_at ?? '', // never null here: the query filters on a posted_at range

@@ -70,10 +70,9 @@ export function judgeTotal(sport: string, total: number | null, market: number |
   return Math.abs(total - market) > limit ? 'off' : 'ok';
 }
 
-/** Today's games with the market line. Throws when they cannot be read: the caller decides what that means. */
-export async function loadMarketGames(): Promise<MarketGame[]> {
-  const today = getTodayET();
-  const start = new Date(`${today}T00:00:00Z`).getTime();
+/** The games of one Eastern day (default: today) with the market line. Throws when they cannot be read: the caller decides what that means. */
+export async function loadMarketGames(date: string = getTodayET()): Promise<MarketGame[]> {
+  const start = new Date(`${date}T00:00:00Z`).getTime();
   const { data, error } = await getSupabaseAdmin()
     .from('hb_games')
     .select('id, sport, home_team, away_team, commence_time, opening_spread, closing_spread, opening_total, closing_total')
@@ -84,51 +83,88 @@ export async function loadMarketGames(): Promise<MarketGame[]> {
     .order('commence_time');
   if (error || !data) throw new Error(`market lines could not be read: ${error?.message ?? 'no data'}`);
   return data
-    .filter((g) => g.home_team && g.away_team && toEasternDate(g.commence_time) === today)
+    .filter((g) => g.home_team && g.away_team && toEasternDate(g.commence_time) === date)
     .map((g) => ({
       id: g.id, sport: ODDS_FEED_SPORT[g.sport] ?? g.sport, home: g.home_team, away: g.away_team,
       spread: num(g.closing_spread) ?? num(g.opening_spread), total: num(g.closing_total) ?? num(g.opening_total),
     }));
 }
 
-/** The side a team name means, only when exactly one team fits ("Oregon" fits Ducks and State: none). */
-function findSide(games: MarketGame[], sport: string, team: string): { game: MarketGame; home: boolean }[] {
-  const words = teamWords(team);
+/** "Oregon" is not "Oregon State": a school name followed by one of these is a different school. */
+const OTHER_SCHOOL = new Set(('state st tech central southern northern eastern western southeastern atlantic international gulf a am m college '
+  + 'university christian baptist valley monroe lafayette martin chattanooga birmingham huntsville arlington rio little pine chicago '
+  + 'marymount maryland commonwealth wesleyan poly oh fl pa utah illinois indiana miss mississippi asheville greensboro wilmington '
+  + 'charlotte omaha kansas springfield upstate york green fort').split(' '));
+
+interface Side { game: MarketGame; home: boolean }
+
+/**
+ * The teams a name can mean, one entry per team: the full name, its beginning ("Duke", "Ohio State") or its end
+ * ("Blue Devils"). The same game can be stored twice (ESPN row and odds row), so a team can have several rows.
+ */
+function findTeams(games: MarketGame[], sport: string, team: string): Side[][] {
+  const wordsOf = (name: string) => teamWords(name.replace(/[()]/g, ' '));
+  const words = wordsOf(team);
   if (words.length === 0) return [];
-  const hits: { game: MarketGame; home: boolean; exact: boolean }[] = [];
+  const exact = new Map<string, Side[]>(), partial = new Map<string, Side[]>();
   for (const game of games) {
     if (game.sport !== sport) continue;
     for (const home of [true, false]) {
-      const name = teamWords(home ? game.home : game.away);
-      if (words.every((w) => name.includes(w))) hits.push({ game, home, exact: words.length === name.length });
+      const name = wordsOf(home ? game.home : game.away);
+      const begins = words.every((w, i) => name[i] === w) && !OTHER_SCHOOL.has(name[words.length] ?? '');
+      const ends = words.length < name.length && words.every((w, i) => name[name.length - words.length + i] === w);
+      if (!begins && !ends) continue;
+      const map = words.length === name.length ? exact : partial;
+      const key = name.join(' ');
+      map.set(key, [...(map.get(key) ?? []), { game, home }]);
     }
   }
-  const exact = hits.filter((h) => h.exact);
-  const best = exact.length ? exact : hits;
-  // The same game can be stored twice (ESPN row and odds row); two different teams are ambiguous.
-  return new Set(best.map((h) => (h.home ? h.game.home : h.game.away))).size === 1 ? best : [];
+  return [...(exact.size ? exact : partial).values()];
 }
 
-export interface CheckablePick { sport?: string | null; team?: string | null; bet_type?: string | null; pick_type?: string | null; line?: string | number | null }
+/** One possible reading = its verdict. Several ("Tigers"): off only when the line is wrong for every one of them. */
+function combine(verdicts: MarketVerdict[]): MarketVerdict {
+  if (verdicts.length === 1) return verdicts[0];
+  return verdicts.length > 1 && verdicts.every((v) => v === 'off') ? 'off' : 'unknown';
+}
 
-/** Compares one pick with today's market. Only spreads and totals have a line to compare: anything else is ok. */
+export interface CheckablePick {
+  sport?: string | null; team?: string | null; line?: string | number | null;
+  bet_type?: string | null; pick_type?: string | null; betType?: string | null;
+  /** hb_picks: "spread", "first_half_spread", "team_total", ... */
+  bet_category?: string | null;
+}
+
+const FULL_GAME = new Set(['', 'spread', 'game_total', 'total']);
+
+/** Compares one pick with the market. Only full-game spreads and totals have a line to compare: anything else is ok. */
 export function judgePick(pick: CheckablePick, games: MarketGame[]): MarketVerdict {
-  const type = String(pick.bet_type ?? pick.pick_type ?? '').toLowerCase();
+  const type = String(pick.bet_type ?? pick.pick_type ?? pick.betType ?? '').toLowerCase();
   const sport = String(pick.sport ?? '').toLowerCase();
   const line = lineNumber(pick.line);
+  if (type !== 'spread' && type !== 'over' && type !== 'under') return 'ok';
+  // A first-half line or a team total is a different market, and we have no line for it.
+  if (!FULL_GAME.has(String(pick.bet_category ?? '').toLowerCase())) return 'unknown';
   if (type === 'spread') {
-    const sides = findSide(games, sport, pick.team ?? '');
-    const withLine = sides.find((s) => s.game.spread !== null);
-    if (!withLine) return 'unknown';
-    // `|| 0`: a pick'em is 0, not -0.
-    return judgeSpread(sport, line, (withLine.home ? withLine.game.spread! : -withLine.game.spread!) || 0);
+    return combine(findTeams(games, sport, pick.team ?? '').map((rows) => {
+      const row = rows.find((s) => s.game.spread !== null);
+      // `|| 0`: a pick'em is 0, not -0.
+      return row ? judgeSpread(sport, line, (row.home ? row.game.spread! : -row.game.spread!) || 0) : 'unknown';
+    }));
   }
-  if (type === 'over' || type === 'under') {
-    const teams = String(pick.team ?? '').split(/\s*(?:\/|@|\bvs?\.?\s)\s*/i).filter(Boolean);
-    const market = teams.flatMap((t) => findSide(games, sport, t)).find((s) => s.game.total !== null)?.game.total ?? null;
+  const names = String(pick.team ?? '').split(/\s*(?:\/|@|\bvs?\.?\s)\s*/i).filter(Boolean);
+  const found = names.map((t) => findTeams(games, sport, t));
+  const judge = (rows: Side[]): MarketVerdict => {
+    const market = rows.find((r) => r.game.total !== null)?.game.total ?? null;
+    // One team and a number far below the game total: that is the team's own total.
+    if (names.length === 1 && line !== null && market !== null && line < market * 0.75) return 'unknown';
     return judgeTotal(sport, line, market);
-  }
-  return 'ok';
+  };
+  if (names.length < 2) return combine(found.flat().map(judge));
+  // Two names, one game: "Tigers/Pirates" is the game where both play.
+  const id = (r: Side) => [r.game.home, r.game.away].join('|');
+  const shared = found[0].map((rows) => rows.filter((r) => found[1].some((o) => o.some((x) => id(x) === id(r))))).filter((rows) => rows.length > 0);
+  return combine((shared.length ? shared : found.flat()).map(judge));
 }
 
 const label = (p: CheckablePick) => `${String(p.sport ?? '').toUpperCase()} ${p.team} ${p.line ?? ''}`.trim();
@@ -160,7 +196,10 @@ export function dropOffMarketRows<T extends ConsensusRowLike>(rows: T[], games: 
       verdict = own && own.spread !== null
         ? judgeSpread(sport, r.consensus_line, (r.side === 'home' ? own.spread : -own.spread) || 0)
         : judgePick({ sport, team: r.team, bet_type: 'spread', line: r.consensus_line }, games);
-    } else if (r.market === 'total' && own) verdict = judgeTotal(sport, r.consensus_line, own.total);
+    } else if (r.market === 'total' && own) {
+      const row = own.total !== null ? own : games.find((g) => g.sport === own.sport && g.home === own.home && g.away === own.away && g.total !== null);
+      verdict = judgeTotal(sport, r.consensus_line, row?.total ?? null);
+    }
     if (verdict === 'off') console.warn(`[market-check] consensus held back: ${sport.toUpperCase()} ${r.team ?? r.side} ${r.consensus_line}`);
     return verdict !== 'off';
   });
@@ -170,12 +209,30 @@ export function dropOffMarketRows<T extends ConsensusRowLike>(rows: T[], games: 
  * For the boards visitors see. Market lines unreadable = the board stays as it is (it worked without this check
  * before, and an outage must not empty the site); the AI picks use the strict form instead.
  */
-export async function withoutOffMarketRows<T extends ConsensusRowLike>(rows: T[]): Promise<T[]> {
+export async function withoutOffMarketRows<T extends ConsensusRowLike>(rows: T[], date?: string): Promise<T[]> {
   if (rows.length === 0) return rows;
   try {
-    return dropOffMarketRows(rows, await loadMarketGames());
+    return dropOffMarketRows(rows, await loadMarketGames(date));
   } catch (e) {
     console.warn(`[market-check] ${String(e)}: board not checked`);
     return rows;
+  }
+}
+
+/** The same for lists of single expert picks: only today's picks can be compared with today's lines. */
+export async function withoutOffMarketPicks<T extends { sport: string; team: string; standardizedTeam: string; betType: string; line?: string; date: string; originalPick: string }>(picks: T[]): Promise<T[]> {
+  const today = getTodayET();
+  const partOfGame = /\b(?:1h|2h|1q|f5|tt|1st|first|half|quarter|team total)\b/i;
+  const checkable = picks.filter((p) => p.date === today && !partOfGame.test(p.originalPick));
+  if (checkable.length === 0) return picks;
+  try {
+    const { held } = holdBackOffMarket(
+      checkable.map((pick) => ({ pick, sport: pick.sport, team: pick.standardizedTeam || pick.team, betType: pick.betType, line: pick.line })),
+      await loadMarketGames(), { strict: false });
+    const off = new Set(held.map((h) => h.pick.pick));
+    return picks.filter((p) => !off.has(p));
+  } catch (e) {
+    console.warn(`[market-check] ${String(e)}: picks not checked`);
+    return picks;
   }
 }

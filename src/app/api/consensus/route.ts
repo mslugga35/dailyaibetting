@@ -286,7 +286,7 @@ async function handleHbToday(sport: string | null, minCappers: number, userIsPre
  */
 async function handleHbYesterday(sport: string | null, minCappers: number, userIsPremium: boolean, entitlement: Entitlement) {
   const yesterday = getYesterdayET();
-  const rows = await fetchHbConsensus([yesterday], { minCappers: 2 });
+  const rows = await withoutOffMarketRows(await fetchHbConsensus([yesterday], { minCappers: 2 }), yesterday);
   const resultOf = new Map(rows.map((r) => [r.group_key, toLetterResult(r.result)]));
   const all = rows.map(toConsensusPick);
   const formattedAll = formatConsensusOutput(all);

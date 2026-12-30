@@ -41,7 +41,11 @@ test('spread, total and side limits', () => {
     ['off', spread('Purdue Boilermakers', '+2.5')], // close in points, but the favorite turned into the underdog
     ['ok', spread('Virginia Tech Hokies', '-1')], ['ok', spread('Purdue', 'PK')],
     ['ok', spread('Florida Panthers', '+1.5', 'NHL')], ['off', spread('Florida Panthers', '-5.5', 'NHL')],
-    ['unknown', spread('Oregon', '+9.5')], // Ducks or State?
+    ['ok', spread('Oregon', '+9.5')], ['off', spread('Oregon', '-4.5')], // the Ducks, never Oregon State or Western Oregon
+    ['ok', spread('Blue Devils', '-20')], ['off', spread('Blue Devils', '+10.5')],
+    ['off', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'spread' }], ['unknown', { ...spread('Oregon Ducks', '-4.5'), bet_category: 'first_half_spread' }],
+    ['unknown', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '72.5', bet_category: 'team_total' }], ['unknown', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '72.5' }],
+    ['off', { sport: 'ncaab', team: 'Duke', pick_type: 'over', line: '185' }], ['ok', { sport: 'ncaab', team: 'Duke', betType: 'OVER', line: '155' }],
     ['unknown', spread('Oregon State Beavers', '-20')], ['unknown', spread('Celtics', '-12.5', 'NBA')], ['unknown', spread('Lakers', '-3', 'NBA')], ['unknown', spread('Oregon Ducks', null)],
     ['ok', { sport: 'ncaab', team: 'Oregon Ducks/Ohio State Buckeyes', pick_type: 'over', line: '158' }], ['off', { sport: 'ncaab', team: 'Oregon Ducks/Ohio State Buckeyes', pick_type: 'under', line: '75.5' }],
     ['ok', { sport: 'NCAAB', team: 'Oregon Ducks', bet_type: 'ML', line: null }], ['ok', { sport: 'NBA', team: 'Tyrese Maxey', bet_type: 'PROP', line: '24.5' }],
@@ -130,4 +134,52 @@ test('leg prices: one clear price or none', () => {
   const two = '## PARLAYS\n1. A (-110)\n2. B (-110)\n- Combined: 3.64x\n1. C (-110)\n2. D (-110)\n- Combined: 9x\n';
   assert.ok(!settleParlays(two).report.includes('9x'));
   const other = '## BEST BETS\n1. A (-110)\n2. B (-110)\n- Combined units: 5\n'; assert.equal(settleParlays(other).report, other);
+});
+
+test('a nickname two teams share: held back only when the line is wrong for both', () => {
+  const two = [g('a', 'ncaab', 'East Carolina Pirates', 'Memphis Tigers', -18.5), g('b', 'ncaab', 'Rice Owls', 'Missouri Tigers', -4)];
+  assert.equal(m.judgePick(spread('Tigers', '-18'), two), 'unknown');
+  assert.equal(m.judgePick(spread('Tigers', '+12'), two), 'off');
+  const miami = [g('c', 'ncaab', 'Ball State Cardinals', 'Miami (OH) RedHawks', -15), g('d', 'ncaab', 'Miami Hurricanes', 'Duke Blue Devils', -9)];
+  assert.equal(m.judgePick(spread('Miami', '+9'), miami), 'ok');
+});
+
+test('single expert picks (the Pro feed): today\'s wrong line goes, half-time bets and other days stay', async () => {
+  harness().db.seed('hb_games', [stored('a', 'basketball_ncaab', 'Oregon Ducks', 'Ohio State Buckeyes', { closing_spread: -9.5 })]);
+  const p = (line, x = {}) => ({ sport: 'NCAAB', team: 'Oregon Ducks', standardizedTeam: 'Oregon Ducks', betType: 'SPREAD', line, date: today, originalPick: `Oregon ${line}`, ...x });
+  const rows = [p('-4.5'), p('+9.5'), p('-4.5', { originalPick: 'Oregon 1H -4.5' }), p('-4.5', { date: '2026-12-01' }), p('ML', { betType: 'ML' })];
+  assert.deepEqual(await quietly(() => m.withoutOffMarketPicks(rows)), rows.slice(1));
+  harness().db.fail({ table: 'hb_games' });
+  assert.deepEqual(await quietly(() => m.withoutOffMarketPicks(rows)), rows);
+});
+
+test('yesterday is compared with yesterday\'s lines; the total comes from the other row of the same game', async () => {
+  const day = new Date(new Date(noon).getTime() - 24 * 3600_000);
+  const date = day.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  harness().db.seed('hb_games', [stored('y', 'basketball_ncaab', 'Oregon Ducks', 'Ohio State Buckeyes', { closing_spread: -9.5, commence_time: day.toISOString() })]);
+  const row = { game_id: 'y', sport: 'ncaab', market: 'spread', side: 'away', team: 'Oregon Ducks', consensus_line: -4.5 };
+  assert.deepEqual(await quietly(() => m.withoutOffMarketRows([row], date)), []);
+  const twin = [g('e', 'ncaab', 'A Team', 'B Team', null), g('o', 'ncaab', 'A Team', 'B Team', null, 150)];
+  assert.deepEqual(await quietly(() => m.dropOffMarketRows([{ ...row, game_id: 'e', market: 'total', side: 'over', team: null, consensus_line: 75 }], twin)), []);
+  const read = (f) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
+  assert.match(read('app/api/consensus/route.ts'), /withoutOffMarketRows\(await fetchHbConsensus\(\[yesterday\], \{ minCappers: 2 \}\), yesterday\)/);
+  assert.match(read('app/api/picks/route.ts'), /withoutOffMarketPicks\(cleanFeedPicks\(/);
+});
+
+test('parlay wording: winnings and payout, even money, legs as bullets, a missing leg, odds on their own line', () => {
+  const two = (rest, legs = '1. A (-110)\n2. B (+100)') => settleParlays(`## 2-LEG PARLAY\n${legs}\n${rest}\n`).report;
+  assert.match(two('- $10 bet pays ~$99'), /\$10 bet pays \$38\.18/);
+  assert.match(two('- $10 wins ~$99'), /\$10 wins \$28\.18/);
+  assert.match(two('- $10 to win $99'), /\$10 to win \$28\.18/);
+  assert.match(two('- $10 → $99 profit'), /\$28\.18 profit/);
+  assert.match(two('- $10 bet pays $99 for a $89 profit'), /^\*\$10 bet pays \$38\.18\*$/m);
+  assert.match(two('- Combined: 9x', '1. A (-110)\n2. B (EVEN)'), /3\.82x/);
+  assert.match(two('- Combined: 9x', '- A (-110)\n- B (+100)\n- Both are home teams'), /3\.82x/);
+  assert.match(two('- Combined: 9x', '1. A\n   - Odds: -110\n2. B\n   - Odds: +100'), /3\.82x/);
+  assert.match(two('- Combined: 9x\n1. Bet early\n', '1. A (-110)\n2. B (+100)').replace(/\n/g, ' '), /^(?!.*9x)/);
+  assert.match(two('- Combined: 9x', '1. A over 30 +1500 yards (-110)\n2. B (+100)'), /3\.82x/);
+  assert.doesNotMatch(settleParlays('## 3-LEG PARLAY\n1. A (-110)\n2. B (+100)\n- Combined: 9x\n').report, /9x|3\.82x/);
+  assert.doesNotMatch(settleParlays('## 3-LEG PARLAY\n- A (-110)\n- B (+100)\n- C\n- Combined: 9x\n- $10 pays $90\n').report, /9x|\$90/);
+  const note = two('- Total odds: +999. Bet small.\n- Both teams combined for 150 points at +200 last week');
+  assert.match(note, /Combined odds: 3\.82x \(\+282\)\*\* Bet small/); assert.match(note, /combined for 150 points/);
 });

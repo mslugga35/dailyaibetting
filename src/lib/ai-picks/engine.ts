@@ -336,8 +336,8 @@ export async function generateAIPicks(force = false): Promise<EngineResult> {
     console.warn(`[ai-picks] ${rejected.length} pick(s) dropped, team not playing today: ${rejected.map((r) => `${r.sport} ${r.team}`).join(', ')}`);
   }
   // And a spread or total must fit the market. Without a market line it cannot be checked, so it is not published.
-  const { kept: picks } = holdBackOffMarket(playing, context.market ?? [], { strict: true });
-  if (picks.length === 0) throw new Error(`None of ${parsed.length} AI picks can be published (${playing.length} for a game today, 0 of those fit the market)`);
+  const { kept: picks, held } = holdBackOffMarket(playing, context.market ?? [], { strict: true });
+  if (picks.length === 0) throw new Error(`None of ${parsed.length} AI picks can be published: ${rejected.length} not for a game today, ${held.filter((h) => h.why === 'off').length} far from the market, ${held.filter((h) => h.why === 'unknown').length} without a market line to check`);
 
   // Save first: picks that did not reach the site must not go out on Discord (a retry would
   // post them twice). A Discord failure never fails the run; it is reported in `discord`.
