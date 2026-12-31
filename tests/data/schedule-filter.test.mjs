@@ -184,3 +184,36 @@ test('every pro team: the name is never cut, and betting text after it always is
     for (const text of ['', ' ML', ' Money Line', ' to win', ' in regulation', ' -3.5', ' +7 (-110)', ' PK', ' 1H -2', ' over 45.5', ' team total u24.5', ' (-120) 3u']) assert.deepEqual(teamWords(team + text), want, team + text);
   }
 });
+
+/** ESPN refuses the server (403), so only the stored games are known, as on 2026-12-31. */
+async function onStoredGames(hours, games, picks) {
+  setup({ env: { NEXT_PUBLIC_SUPABASE_URL: 'https://stub.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'stub' } });
+  const realNow = Date.now;
+  const later = realNow() + hours * 3600_000; // past the 30 min cache
+  Date.now = () => later;
+  try {
+    harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('no', { status: 403 }));
+    const day = (n) => new Date(new Date(`${getTodayET()}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+    harness().db.seed('hb_games', games.map(([sport, away, home, dayOffset, time]) => ({ sport, away_team: away, home_team: home, commence_time: `${day(dayOffset)}T${time}Z` })));
+    const { filtered } = await quietly(() => filterToTodaysGamesAsync(picks.map(([sport, team]) => ({ sport, team }))));
+    return filtered.map((p) => p.team);
+  } finally { Date.now = realNow; }
+}
+
+test('Dec 31: with only four bowl games today, a bowl played yesterday is dropped and today\'s bowls stay', async () => {
+  const cfb = 'americanfootball_ncaaf';
+  const bowls = [['SMU Mustangs', 'UCLA Bruins'], ['Nebraska Cornhuskers', 'Florida Gators'], ['Ole Miss Rebels', 'USC Trojans'], ['Missouri Tigers', 'Baylor Bears']];
+  const kept = await onStoredGames(500, [...bowls.map(([a, h]) => [cfb, a, h, 0, '20:00:00']), [cfb, 'Miami Hurricanes', 'Utah Utes', -1, '20:00:00']], [
+    ['NCAAF', 'MIAMI FLORIDA/Utah'], ['NCAAF', 'Miami'], ['NCAAF', 'Utah Utes'], ['NCAAF', 'Oregon Ducks'],
+    ['NCAAF', 'UCLA Bruins'], ['NCAAF', 'UCLA'], ['NCAAF', 'SMU'], ['NCAAF', 'Florida Gators/Nebraska'], ['NCAAF', 'Nebraska Cornhuskers'], ['NCAAF', 'USC Trojans/Ole Miss'], ['NCAAF', 'Baylor/Missouri'],
+  ]);
+  assert.deepEqual(kept, ['UCLA Bruins', 'UCLA', 'SMU', 'Florida Gators/Nebraska', 'Nebraska Cornhuskers', 'USC Trojans/Ole Miss', 'Baylor/Missouri']);
+});
+
+test('basketball list still arriving: an unlisted team stays, one that played yesterday goes, unless it plays again today', async () => {
+  const cbb = 'basketball_ncaab';
+  const kept = await onStoredGames(502, [[cbb, 'Duke Blue Devils', 'Creighton Bluejays', 0, '20:00:00'], [cbb, 'Oregon Ducks', 'Ohio State Buckeyes', -1, '20:00:00'], [cbb, 'Creighton Bluejays', 'Iowa Hawkeyes', -1, '20:00:00']], [
+    ['NCAAB', 'Elon Phoenix'], ['NCAAB', 'Oregon Ducks'], ['NCAAB', 'Ohio State'], ['NCAAB', 'Iowa/Creighton'], ['NCAAB', 'Creighton Bluejays'], ['NCAAB', 'Duke'],
+  ]);
+  assert.deepEqual(kept, ['Elon Phoenix', 'Creighton Bluejays', 'Duke']);
+});

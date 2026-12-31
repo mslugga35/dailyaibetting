@@ -186,3 +186,42 @@ test('parlay wording: winnings and payout, even money, legs as bullets, a missin
   const note = two('- Total odds: +999. Bet small.\n- Both teams combined for 150 points at +200 last week');
   assert.match(note, /Combined odds: 3\.82x \(\+282\)\*\* Bet small/); assert.match(note, /combined for 150 points/);
 });
+
+test('the report of Dec 31, as published: "Decimal odds" and "American" totals are recalculated, nothing else moves', () => {
+  const text = readFileSync(new URL('./fixture-report-20261231.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const r = settleParlays(validateParlayMath(text).corrected);
+  assert.deepEqual([r.settled, r.removed, r.unread], [4, 0, 0]);
+  for (const s of ['3.19x (+219)', '5.74x (+474)', '28.06x (+2,706)', '415x (+41,351)', '$2 to win $54.13', '$2 to win $827.01']) assert.ok(r.report.includes(s), s);
+  for (const s of ['+283', '+589', '3.83', '6.89', '2.20 ×']) assert.ok(!r.report.includes(s), s);
+  assert.equal(settleParlays(r.report).report, r.report, 'a second run changes nothing');
+  const parlays = (report) => report.split(/(?=^## )/m).filter((x) => !/^## .*LEG .*PARLAY/.test(x)).join('');
+  assert.equal(parlays(r.report), parlays(text), 'other sections stay as they were');
+});
+
+test('a wrong total does not survive in any wording: it becomes the calculated one or goes', () => {
+  const legs = '1. **UCLA Bruins -9.5 (-120)**\n2. **Creighton ML (-135)**\n   - UCLA laid -120 here, fair price';
+  const wrong = [
+    '- Decimal odds: (120/100+1) × (100/135+1) = 2.20 × 1.741 = **3.83**\n- **American: +283**', '- **American:** +283', '**Decimal:** 3.83', '- Decimal (approx.): 3.83 → +283',
+    '- Parlay price: +283', '- Price: +283', '- **Payout odds: +283**', '- Final odds ≈ +283', '- Odds come out to +283', '**+283**', '- 3.83x (+283)', '- About 3.83x your money', '- 2.20 × 1.741 = 3.83',
+    '- 2.20 x 1.741 → 3.83', '- That is a strong +283 parlay on two favorites we really like today', '- $10 returns $38.30', '- Payout: $38.30 on a $10 bet', '- Returns about $38.30 for ten dollars',
+    '- Odds: +283', '| Combined | +283 |', '- Combined American odds: +283', '- Parlay odds: 3.83 (+283)', '- Fair decimal odds = 3.83',
+  ];
+  for (const w of wrong) {
+    const out = settleParlays(`## 🎯 BEST 2-LEG PARLAY\n\n${legs}\n\n${w}\n- 🔥 Both have 5-capper consensus.\n`).report;
+    assert.doesNotMatch(out, /283|3\.83|2\.20|38\.30/, w);
+    assert.ok(out.includes('1. **UCLA Bruins -9.5 (-120)**') && out.includes('2. **Creighton ML (-135)**') && out.includes('fair price') && out.includes('5-capper consensus'), w);
+  }
+});
+
+test('a right total, leg notes and remarks stay; a parlay without any total is counted', () => {
+  const say = (rest, head = '## 2-LEG PARLAY') => settleParlays(`${head}\n1. A -9.5 (-120)\n2. B ML (-135)\n${rest}\n`);
+  assert.match(say('- American: +219').report, /3\.19x \(\+219\)/);
+  for (const note of ['- A opened at +150 on Monday morning before the news broke', '- Both teams are 12-3 and 11-4 this season', '- B covers by 7.5 points', '- A at -120 is the best number', '- Total Over 3 (-120) also looks good']) {
+    assert.ok(say(`- American: +219\n${note}`).report.includes(note), note);
+  }
+  assert.equal(say('- Good luck!').unread, 1);
+  const straight = '## TOP 3 STRAIGHT BETS\n1. A (-120)\n2. B (-135)\n- American: +283\n';
+  assert.equal(settleParlays(straight).report, straight);
+  const ideas = '## PARLAY IDEAS\n- A (-110)\n- B (+120)\n| C | -150 |\n';
+  assert.equal(settleParlays(ideas).report, ideas, 'legs that cannot be counted are not thrown away');
+});

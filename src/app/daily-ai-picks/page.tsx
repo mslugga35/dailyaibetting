@@ -9,8 +9,8 @@ import { DailyAIPicksContent } from './DailyAIPicksContent';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Daily AI Picks Report (Paused) | DailyAI Betting',
-  description: 'The daily AI picks report is temporarily paused. Free expert consensus picks for today are available on DailyAI Betting.',
+  title: 'Daily AI Picks Report | DailyAI Betting',
+  description: 'The daily AI picks report, written from the expert picks we track. Free expert consensus picks for today are on DailyAI Betting.',
   keywords: [
     'daily AI picks', 'best bets today', 'AI sports picks',
     'parlays today', 'free sports picks',
