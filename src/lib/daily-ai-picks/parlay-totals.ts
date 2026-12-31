@@ -46,12 +46,12 @@ export function legPrice(text: string): number {
 
 /** A price, multiplier or payout that belongs to no leg and is not the total either. NaN total: nothing can be checked, so any counts. */
 function hasStrayFigure(l: string, legs: string[], total: number): boolean {
-  const text = l.replace(/[−–]/g, '-');
+  const text = l.replace(/[−–]/g, '-').replace(/\bplus\s+(?=\d{3})/gi, '+');
   const known = new Set(legs.flatMap((x) => x.replace(/[−–]/g, '-').match(PRICES) ?? []));
   const near = (value: number, right: number) => Math.abs(value - right) <= Math.max(0.01, Math.abs(right) * 0.01);
   const num = (s: string) => Number(s.replace(/,/g, ''));
   const stray = (text.match(PRICES) ?? []).some((p) => !known.has(p) && !near(num(p), decimalToAmerican(total)))
-    || [...text.matchAll(/(?<![\d.,$])(\d[\d,]*\.\d+)\s*x(?![a-z\d])/gi)].some((m) => !near(num(m[1]), total))
+    || [...text.matchAll(/(?<![\d.,$])(\d[\d,]*\.\d+)\s*(?:x(?![a-z\d])|times\b)/gi)].some((m) => !near(num(m[1]), total))
     || /\b(?:payouts?|pays?|returns?|profits?|to win)\b[^\n]*\$\s?\d/i.test(text);
   // A longer sentence without such a word is a remark ("combined for 150 points at +200 last week").
   return stray && (CLAIM.test(text) || (text.match(/[A-Za-z]{2,}/g) ?? []).length <= 5);
@@ -65,11 +65,17 @@ function settle(section: string): { text: string; result: 'settled' | 'removed' 
   const none = { text: section, result: 'none' as const };
   const lines = section.split('\n');
   if (!/^(?:#{1,4} |\*\*).*parlay/i.test(lines[0])) return none;
-  // PrizePicks entries pay a fixed multiple, not the product of the legs.
-  if (/prize ?picks|power play|flex play/i.test(section)) return none;
-
   const isTotal = (l: string) => !LEG.test(l) && isTotalText(l);
   const isPayout = (l: string) => !LEG.test(l) && PAYOUT.test(l);
+  // PrizePicks entries pay a fixed multiple, not the product of the legs: a combined price there is made up, so it goes.
+  // A line about that multiple stays ("3-pick Power Play pays ~5x stake"), as long as it shows no price of its own.
+  if (/prize ?picks|power play|flex play/i.test(section)) {
+    const legLines = lines.filter((l) => LEG.test(l));
+    const madeUp = (l: string) => !LEG.test(l) && (hasStrayFigure(l, legLines, NaN) || isTotalText(l) || PAYOUT.test(l))
+      && !(/power play|flex play/i.test(l) && !(l.replace(/[−–]/g, '-').match(PRICES)));
+    const kept = lines.filter((l, i) => i === 0 || !madeUp(l));
+    return kept.length === lines.length ? none : { text: kept.join('\n'), result: 'removed' };
+  }
   const legCount = Number(/\b(\d{1,2})(?:[\s-]*leg|-team)\b/i.exec(lines[0])?.[1] ?? 0);
   let legs = lines.map((l, i) => {
     if (!LEG.test(l)) return '';
@@ -90,6 +96,9 @@ function settle(section: string): { text: string; result: 'settled' | 'removed' 
   const isLeg = (l: string) => LEG.test(l) || legs.some((leg) => l.includes(leg.trim()) || (ODDS_NOTE.test(l) && leg.endsWith(l)));
   // Without readable legs a leg can't be told from a claim: then only the lines above count.
   const isStray = (l: string) => legs.length > 1 && !isLeg(l) && !isTotal(l) && !isPayout(l) && hasStrayFigure(l, legs, total);
+  // Between the first and the last leg a price is a note about a leg ("Odds moved from -110 to -120", "Price: -120").
+  const legLines = lines.flatMap((l, i) => (l.trim() && legs.some((leg) => leg.startsWith(l) || l.includes(leg.trim())) ? [i] : []));
+  const isLegNote = (l: string, i: number) => i > legLines[0] && i < legLines[legLines.length - 1] && (isStray(l) || (isTotal(l) && !TOTAL_START.test(l)));
   if (!lines.slice(1).some((l) => isTotal(l) || isPayout(l) || isStray(l))) return legs.length > 1 ? { text: section, result: 'unread' } : none;
   // Two parlays under one heading, a missing leg, or a price that is missing or unclear: no total is better than a wrong one.
   const numbered = lines.filter((l) => /^\s*(?:[-*]\s+)?\**1[.)]\**\s/.test(l)).length;
@@ -99,8 +108,10 @@ function settle(section: string): { text: string; result: 'settled' | 'removed' 
   }
   let shown = false;
   const out: string[] = [lines[0]];
-  for (const l of lines.slice(1)) {
-    if (isPayout(l)) out.push(payoutLine(l, total));
+  for (const [i, l] of lines.entries()) {
+    if (i === 0) continue;
+    if (isLegNote(l, i)) out.push(l);
+    else if (isPayout(l)) out.push(payoutLine(l, total));
     else if (!isTotal(l) && !isStray(l)) out.push(l);
     else if (!shown) { shown = true; out.push(`- **Combined odds: ${group(total, total < 100 ? 2 : 0)}x (${signed(decimalToAmerican(total))})**${advice(l)}`); }
   }

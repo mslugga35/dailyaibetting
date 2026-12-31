@@ -190,11 +190,11 @@ test('parlay wording: winnings and payout, even money, legs as bullets, a missin
 test('the report of Dec 31, as published: "Decimal odds" and "American" totals are recalculated, nothing else moves', () => {
   const text = readFileSync(new URL('./fixture-report-20261231.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const r = settleParlays(validateParlayMath(text).corrected);
-  assert.deepEqual([r.settled, r.removed, r.unread], [4, 0, 0]);
+  assert.deepEqual([r.settled, r.removed, r.unread], [4, 1, 0]);
   for (const s of ['3.19x (+219)', '5.74x (+474)', '28.06x (+2,706)', '415x (+41,351)', '$2 to win $54.13', '$2 to win $827.01']) assert.ok(r.report.includes(s), s);
-  for (const s of ['+283', '+589', '3.83', '6.89', '2.20 ×']) assert.ok(!r.report.includes(s), s);
+  for (const s of ['+283', '+589', '3.83', '6.89', '2.20 ×', '+554', '6.54']) assert.ok(!r.report.includes(s), s);
   assert.equal(settleParlays(r.report).report, r.report, 'a second run changes nothing');
-  const parlays = (report) => report.split(/(?=^## )/m).filter((x) => !/^## .*LEG .*PARLAY/.test(x)).join('');
+  const parlays = (report) => report.split(/(?=^## )/m).filter((x) => !/^## .*PARLAY/.test(x)).join('');
   assert.equal(parlays(r.report), parlays(text), 'other sections stay as they were');
 });
 
@@ -204,12 +204,30 @@ test('a wrong total does not survive in any wording: it becomes the calculated o
     '- Decimal odds: (120/100+1) × (100/135+1) = 2.20 × 1.741 = **3.83**\n- **American: +283**', '- **American:** +283', '**Decimal:** 3.83', '- Decimal (approx.): 3.83 → +283',
     '- Parlay price: +283', '- Price: +283', '- **Payout odds: +283**', '- Final odds ≈ +283', '- Odds come out to +283', '**+283**', '- 3.83x (+283)', '- About 3.83x your money', '- 2.20 × 1.741 = 3.83',
     '- 2.20 x 1.741 → 3.83', '- That is a strong +283 parlay on two favorites we really like today', '- $10 returns $38.30', '- Payout: $38.30 on a $10 bet', '- Returns about $38.30 for ten dollars',
-    '- Odds: +283', '| Combined | +283 |', '- Combined American odds: +283', '- Parlay odds: 3.83 (+283)', '- Fair decimal odds = 3.83',
+    '- Odds: +283', '- Roughly 3.83 times your stake', '- A price of plus 283', '| Combined | +283 |', '- Combined American odds: +283', '- Parlay odds: 3.83 (+283)', '- Fair decimal odds = 3.83',
   ];
   for (const w of wrong) {
     const out = settleParlays(`## 🎯 BEST 2-LEG PARLAY\n\n${legs}\n\n${w}\n- 🔥 Both have 5-capper consensus.\n`).report;
     assert.doesNotMatch(out, /283|3\.83|2\.20|38\.30/, w);
     assert.ok(out.includes('1. **UCLA Bruins -9.5 (-120)**') && out.includes('2. **Creighton ML (-135)**') && out.includes('fair price') && out.includes('5-capper consensus'), w);
+  }
+});
+
+test('PrizePicks parlay: a combined price is made up and goes, the fixed multiple and the legs stay', () => {
+  const legs = "1. **Ja'Marr Chase Over 87.5 Yards**\n2. **Devin Vassell Over 10.5 Points** (-127)\n   - KNIGHTLOCKS on over 9.5 (-127)\n3. **Naz Reid Over 16.5 Points**";
+  const run = (rest) => settleParlays(validateParlayMath(`## 🏀 BEST PLAYER PROP PARLAY *(PrizePicks lines)*\n\n${legs}\n\n${rest}\n- 🔥 Good spot for all three.\n`).corrected).report;
+  for (const w of ['- Decimal (est. -115 avg per leg): 1.87 × 1.87 × 1.87 = **6.54**\n- **American: +754**', '- Decimal: 8.10\n- American: +710', '- Combined odds: +554', '- $10 pays $65.40', '- Power Play at +754']) {
+    const out = run(w);
+    assert.doesNotMatch(out, /754|8\.10|710|554|6\.54|65\.40/, w);
+    assert.ok(out.includes(legs) && out.includes('Good spot'), w);
+  }
+  for (const keep of ['- 3-pick Power Play pays ~5x stake', '- *3-pick Flex Play pays 2.25x*']) assert.ok(run(keep).includes(keep), keep);
+});
+
+test('a price in a note between the legs stays there; the total comes after the last leg', () => {
+  for (const note of ['Odds moved from -110 to -120', 'Best odds: -115 at FanDuel', 'UCLA wins 7 of 8; ML is -380', 'Price: -118 elsewhere', 'American: -120']) {
+    const out = settleParlays(`## BEST 2-LEG PARLAY\n1. UCLA -9.5 (-120)\n   - ${note}\n2. Creighton ML (-135)\n\n- Combined odds: 3.83x (+283)\n`).report;
+    assert.equal(out, `## BEST 2-LEG PARLAY\n1. UCLA -9.5 (-120)\n   - ${note}\n2. Creighton ML (-135)\n\n- **Combined odds: 3.19x (+219)**\n`, note);
   }
 });
 

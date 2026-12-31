@@ -40,7 +40,7 @@
   "tests/data/grade-picks-cron.test.mjs": 8,
   "tests/data/grading.test.mjs": 12,
   "tests/data/hb-consensus.test.mjs": 28,
-  "tests/data/market-check.test.mjs": 18,
+  "tests/data/market-check.test.mjs": 20,
   "tests/data/metrics.test.mjs": 11,
   "tests/data/performance.test.mjs": 11,
   "tests/data/schedule-filter.test.mjs": 13,
