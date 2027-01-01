@@ -179,8 +179,8 @@ export async function generateFreshReport(): Promise<GenerateResult> {
     console.warn(`[daily-ai-picks] ${issues.length} parlay figure(s) corrected inline`);
   }
   // Then every parlay total and payout is calculated from the legs' own prices.
-  const { report, settled, removed } = settleParlays(corrected);
-  console.log(`[daily-ai-picks] parlay totals calculated: ${settled}, left out (a leg without a clear price): ${removed}`);
+  const { report, settled, removed, unread } = settleParlays(corrected);
+  console.log(`[daily-ai-picks] parlay totals calculated: ${settled}, left out (a leg without a clear price): ${removed}, no total found: ${unread}`);
 
   await cacheReport(report, context);
 

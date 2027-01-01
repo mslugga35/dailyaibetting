@@ -13,7 +13,7 @@
  */
 
 import { collegeKey, collegeWithoutMascot, isListedCollege, pickCollegeKey, standardizeTeamName, teamMappings } from './team-mappings';
-import { getTodayET, toEasternDate } from '../utils/date';
+import { getTodayET, getYesterdayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
 import { createClient } from '@supabase/supabase-js';
 import { SERVER_AUTH } from '@/lib/supabase/server-auth';
@@ -42,6 +42,7 @@ interface ESPNResponse {
 let gamesCache: {
   date: string;
   games: Map<string, Set<string>>; // sport -> Set of team names (3 per team: display, short, abbreviation)
+  playedYesterday: Map<string, Set<string>>; // college only: sport -> collegeKeys
   fetchedAt: number;
 } | null = null;
 
@@ -252,7 +253,7 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
 
     const { data, error } = await supabase
       .from('hb_games')
-      .select('sport, home_team, away_team')
+      .select('sport, home_team, away_team, commence_time')
       .gte('commence_time', `${todayStr}T04:00:00Z`)   // midnight ET ≈ 4am UTC (safe buffer)
       .lt('commence_time', `${tomorrowStr}T06:00:00Z`); // 1am ET next day
 
@@ -273,6 +274,8 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
 
     const games = new Map<string, Set<string>>();
     for (const game of data) {
+      // The query opens at 04:00 UTC, which in winter is 11 PM ET the evening before: that game is over.
+      if (toEasternDate(game.commence_time) < todayStr) continue;
       const sport = sportMap[game.sport] || game.sport;
       if (!games.has(sport)) games.set(sport, new Set());
       const teams = games.get(sport)!;
@@ -301,6 +304,35 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
   }
 }
 
+/** College teams that played yesterday (stored games), as collegeKeys. Unreadable = none known. */
+async function fetchYesterdaysCollegeTeams(): Promise<Map<string, Set<string>>> {
+  const played = new Map<string, Set<string>>([['NCAAF', new Set()], ['NCAAB', new Set()]]);
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) return played;
+  try {
+    const yesterday = getYesterdayET();
+    const start = new Date(`${yesterday}T00:00:00Z`).getTime();
+    const { data, error } = await createClient(url, key, { auth: SERVER_AUTH })
+      .from('hb_games')
+      .select('sport, home_team, away_team, commence_time')
+      .in('sport', ['americanfootball_ncaaf', 'basketball_ncaab'])
+      .gte('commence_time', new Date(start + 4 * 3600_000).toISOString())
+      .lt('commence_time', new Date(start + 30 * 3600_000).toISOString());
+    if (error) logger.warn('Schedule', `yesterday's college games could not be read: ${error.message}`);
+    for (const g of data ?? []) {
+      if (toEasternDate(g.commence_time) !== yesterday) continue;
+      const teams = played.get(g.sport === 'basketball_ncaab' ? 'NCAAB' : 'NCAAF')!;
+      for (const name of [g.home_team, g.away_team]) {
+        if (name) teams.add(collegeKey(name)).add(collegeKey(collegeWithoutMascot(name)));
+      }
+    }
+  } catch (err) {
+    logger.warn('Schedule', `yesterday's college games could not be read: ${String(err)}`);
+  }
+  return played;
+}
+
 /**
  * Load today's games into cache from ESPN + Supabase (all in parallel).
  * Cache refreshes after CACHE_TTL (30 min) or on date change.
@@ -315,13 +347,14 @@ async function loadGamesCache(): Promise<void> {
   logger.debug('Schedule', 'Refreshing games cache from ESPN + Supabase...');
 
   // Fetch from both sources in parallel
-  const [espnResults, supabaseGames] = await Promise.all([
+  const [espnResults, supabaseGames, playedYesterday] = await Promise.all([
     Promise.all(
       Object.keys(ESPN_ENDPOINTS).map(sport =>
         fetchTodaysGamesFromESPN(sport).then(teams => ({ sport, teams }))
       )
     ),
     fetchTodaysGamesFromSupabase(),
+    fetchYesterdaysCollegeTeams(),
   ]);
 
   // Start with ESPN data
@@ -342,6 +375,7 @@ async function loadGamesCache(): Promise<void> {
   gamesCache = {
     date: today,
     games: todaysGames,
+    playedYesterday,
     fetchedAt: Date.now(),
   };
 
@@ -497,7 +531,11 @@ export async function filterToTodaysGamesAsync<T extends PickWithCapper>(
     }));
 
     const isCollegeSport = sport.includes('NCAA');
-    const hasComprehensiveData = sportGames.size >= 20;
+    // 2026-12-31: four bowl games were 16 names, under the 20 asked for here, so every college pick passed and
+    // Miami/Utah (played the day before) reached the report. Football is stored a week ahead: any game known today
+    // means all are. Basketball can still be arriving at 10 AM, but a team that played yesterday and isn't listed is done.
+    const hasComprehensiveData = sportGames.size >= 20 || sport === 'NCAAF'
+      || !!gamesCache.playedYesterday.get(sport)?.has(pickCollegeKey(pick.team || team));
 
     if (isExactMatch) {
       // Team found in schedule (exact standardized match)
