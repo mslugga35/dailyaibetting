@@ -19,6 +19,7 @@
 import { getSupabaseAdmin } from '@/lib/api-helpers';
 import { getTodayET, getYesterdayET, toEasternDate } from '@/lib/utils/date';
 import { filterToTodaysGamesAsync } from '@/lib/consensus/game-schedule';
+import { withoutReplacedGames } from '@/lib/consensus/replaced-games';
 import { holdBackOffMarket, loadMarketGames, withoutOffMarketRows, type MarketGame } from '@/lib/consensus/market-check';
 import { getConsensusSource, fetchHbConsensus, toConsensusPick } from '@/lib/data/hb-consensus';
 import type { SharedConsensusLite } from '@/lib/ai-picks/consensus-section';
@@ -360,7 +361,7 @@ async function collectStoredGames(sports: TrackedSport[], today: string): Promis
   const now = Date.now();
   const { data, error } = await getSupabaseAdmin()
     .from('hb_games')
-    .select('sport, home_team, away_team, commence_time, status')
+    .select('sport, home_team, away_team, commence_time, status, updated_at')
     .in('sport', sports.map((s) => ODDS_FEED_SPORT[s]).filter((s): s is string => !!s))
     .gt('commence_time', new Date(now).toISOString())
     .lt('commence_time', new Date(now + 30 * 3600_000).toISOString())
@@ -370,9 +371,10 @@ async function collectStoredGames(sports: TrackedSport[], today: string): Promis
     return {};
   }
   const schedule: Record<string, ESPNGame[]> = {};
+  const games = withoutReplacedGames(data);
   for (const sport of sports) {
     const byName = new Map<string, ESPNGame>();
-    for (const g of data) {
+    for (const g of games) {
       if (g.sport !== ODDS_FEED_SPORT[sport] || g.status !== 'scheduled' || !g.home_team || !g.away_team || toEasternDate(g.commence_time) !== today) continue;
       const name = `${g.away_team} @ ${g.home_team}`;
       byName.set(name, { name, status: 'STATUS_SCHEDULED', homeTeam: g.home_team, homeRecord: '', awayTeam: g.away_team, awayRecord: '' });

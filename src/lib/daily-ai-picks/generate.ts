@@ -20,6 +20,7 @@ import { getServiceRoleClient } from '@/lib/supabase/service';
 import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
 import { validateParlayMath } from './parlay-math';
+import { dropBothSidesParlays } from './parlay-sides';
 import { settleParlays } from './parlay-totals';
 import { classifyReport } from './report-sanity';
 
@@ -178,8 +179,11 @@ export async function generateFreshReport(): Promise<GenerateResult> {
   if (issues.length) {
     console.warn(`[daily-ai-picks] ${issues.length} parlay figure(s) corrected inline`);
   }
+  // A parlay with both sides of one game cannot win: it is taken out.
+  const { report: possible, dropped } = dropBothSidesParlays(corrected, context.market ?? []);
+  if (dropped) console.warn(`[daily-ai-picks] ${dropped} parlay(s) with both sides of one game taken out`);
   // Then every parlay total and payout is calculated from the legs' own prices.
-  const { report, settled, removed, unread } = settleParlays(corrected);
+  const { report, settled, removed, unread } = settleParlays(possible);
   console.log(`[daily-ai-picks] parlay totals calculated: ${settled}, left out (a leg without a clear price): ${removed}, no total found: ${unread}`);
 
   await cacheReport(report, context);

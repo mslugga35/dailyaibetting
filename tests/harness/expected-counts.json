@@ -42,6 +42,7 @@
   "tests/data/hb-consensus.test.mjs": 28,
   "tests/data/market-check.test.mjs": 20,
   "tests/data/metrics.test.mjs": 11,
+  "tests/data/one-game-once.test.mjs": 8,
   "tests/data/performance.test.mjs": 11,
   "tests/data/schedule-filter.test.mjs": 13,
   "tests/harness-selftest.test.mjs": 27,
