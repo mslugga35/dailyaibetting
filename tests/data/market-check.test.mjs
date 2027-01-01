@@ -114,7 +114,7 @@ test('both writers use the check before anything is saved or shown', () => {
   assert.ok(engine.indexOf('{ strict: true }') > 0 && engine.indexOf('{ strict: true }') < engine.indexOf('await savePicks(picks)'));
   for (const f of ['app/api/consensus/route.ts', 'app/api/daily-bets/route.ts', 'lib/daily-ai-picks/collect.ts']) assert.match(read(f), /withoutOffMarketRows\(await fetchHbConsensus\(\[(today|getTodayET\(\))\]/, f);
   const gen = read('lib/daily-ai-picks/generate.ts');
-  assert.ok(gen.indexOf('settleParlays(corrected)') > 0 && gen.indexOf('settleParlays(corrected)') < gen.indexOf('await cacheReport(report'));
+  assert.ok(gen.indexOf('settleParlays(possible)') > 0 && gen.indexOf('settleParlays(possible)') < gen.indexOf('await cacheReport(report'));
 });
 
 test('the parlays of Dec 30, as published: every total and payout is recalculated', () => {

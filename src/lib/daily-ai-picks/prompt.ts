@@ -178,7 +178,8 @@ Cover ONLY these sports: ${labels.length ? labels.join(', ') : 'whatever the exp
 **TOP 5 MOST MENTIONED BETS** (count unique cappers per bet)
 **TOP 5 STRONGEST CONSENSUS PICKS** (frequency + confidence + stats)
 **BEST 2-LEG PARLAY** (combined odds calculated)
-**BEST 3-LEG PARLAY** (combined odds calculated)`);
+**BEST 3-LEG PARLAY** (combined odds calculated)
+Every parlay in this report: never two legs from the same game unless both can win together, never both sides of one game.`);
 
   if (data.prizePicks?.length > 0) parts.push('**BEST PLAYER PROP PARLAY** (2+ legs, from the PrizePicks lines above)');
 

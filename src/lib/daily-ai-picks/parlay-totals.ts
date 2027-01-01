@@ -16,8 +16,8 @@ import { americanToDecimal, combineDecimal, decimalToAmerican } from './parlay-m
 /** unread: a parlay with priced legs where no total was found. Logged, so a new wording is noticed. */
 export interface ParlayTotals { report: string; settled: number; removed: number; unread: number }
 
-const SECTION = /(?=^#{1,4} |^\*\*[^*\n]*parlay[^*\n]*\*\*)/im;
-const LEG = /^\s*(?:[-*]\s+)?\**\d{1,2}[.)]\**\s/;
+export const SECTION = /(?=^#{1,4} |^\*\*[^*\n]*parlay[^*\n]*\*\*)/im;
+export const LEG = /^\s*(?:[-*]\s+)?\**\d{1,2}[.)]\**\s/;
 /** "Combined decimal: 3.73", "Approx. total odds: +600", "≈ ~310x". Only at the start of a line: a note may say "combined" too. */
 const TOTAL_START = /^\W*(?:(?:approx\w*|est\w*|parlay|total|american|decimal)\.?\s+)*(?:combined\b|total\b|parlay odds|american odds)|^\W*≈/i;
 const TOTAL_NUMBER = /(?:odds|decimal)\D*\d|\d\s*[x×]|[+-]\s?\d[\d,]{2,}/i;

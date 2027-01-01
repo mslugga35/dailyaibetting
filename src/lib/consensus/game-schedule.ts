@@ -12,6 +12,7 @@
  * @module lib/consensus/game-schedule
  */
 
+import { withoutReplacedGames } from './replaced-games';
 import { collegeKey, collegeWithoutMascot, isListedCollege, pickCollegeKey, standardizeTeamName, teamMappings } from './team-mappings';
 import { getTodayET, getYesterdayET, toEasternDate } from '../utils/date';
 import { logger } from '../utils/logger';
@@ -253,7 +254,7 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
 
     const { data, error } = await supabase
       .from('hb_games')
-      .select('sport, home_team, away_team, commence_time')
+      .select('sport, home_team, away_team, commence_time, updated_at')
       .gte('commence_time', `${todayStr}T04:00:00Z`)   // midnight ET ≈ 4am UTC (safe buffer)
       .lt('commence_time', `${tomorrowStr}T06:00:00Z`); // 1am ET next day
 
@@ -273,7 +274,7 @@ async function fetchTodaysGamesFromSupabase(): Promise<Map<string, Set<string>>>
     };
 
     const games = new Map<string, Set<string>>();
-    for (const game of data) {
+    for (const game of withoutReplacedGames(data)) {
       // The query opens at 04:00 UTC, which in winter is 11 PM ET the evening before: that game is over.
       if (toEasternDate(game.commence_time) < todayStr) continue;
       const sport = sportMap[game.sport] || game.sport;
@@ -315,12 +316,12 @@ async function fetchYesterdaysCollegeTeams(): Promise<Map<string, Set<string>>> 
     const start = new Date(`${yesterday}T00:00:00Z`).getTime();
     const { data, error } = await createClient(url, key, { auth: SERVER_AUTH })
       .from('hb_games')
-      .select('sport, home_team, away_team, commence_time')
+      .select('sport, home_team, away_team, commence_time, updated_at')
       .in('sport', ['americanfootball_ncaaf', 'basketball_ncaab'])
       .gte('commence_time', new Date(start + 4 * 3600_000).toISOString())
       .lt('commence_time', new Date(start + 30 * 3600_000).toISOString());
     if (error) logger.warn('Schedule', `yesterday's college games could not be read: ${error.message}`);
-    for (const g of data ?? []) {
+    for (const g of withoutReplacedGames(data ?? [])) {
       if (toEasternDate(g.commence_time) !== yesterday) continue;
       const teams = played.get(g.sport === 'basketball_ncaab' ? 'NCAAB' : 'NCAAF')!;
       for (const name of [g.home_team, g.away_team]) {

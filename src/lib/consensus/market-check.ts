@@ -10,6 +10,7 @@
  */
 import { getSupabaseAdmin } from '@/lib/api-helpers';
 import { teamWords } from '@/lib/consensus/game-schedule';
+import { withoutReplacedGames } from '@/lib/consensus/replaced-games';
 import { getTodayET, toEasternDate } from '@/lib/utils/date';
 
 export interface MarketGame {
@@ -75,14 +76,14 @@ export async function loadMarketGames(date: string = getTodayET()): Promise<Mark
   const start = new Date(`${date}T00:00:00Z`).getTime();
   const { data, error } = await getSupabaseAdmin()
     .from('hb_games')
-    .select('id, sport, home_team, away_team, commence_time, opening_spread, closing_spread, opening_total, closing_total')
+    .select('id, sport, home_team, away_team, commence_time, updated_at, opening_spread, closing_spread, opening_total, closing_total')
     .in('sport', Object.keys(ODDS_FEED_SPORT))
     // An Eastern day lies between 4 hours after and 30 hours after midnight UTC.
     .gte('commence_time', new Date(start + 4 * 3600_000).toISOString())
     .lt('commence_time', new Date(start + 30 * 3600_000).toISOString())
     .order('commence_time');
   if (error || !data) throw new Error(`market lines could not be read: ${error?.message ?? 'no data'}`);
-  return data
+  return withoutReplacedGames(data)
     .filter((g) => g.home_team && g.away_team && toEasternDate(g.commence_time) === date)
     .map((g) => ({
       id: g.id, sport: ODDS_FEED_SPORT[g.sport] ?? g.sport, home: g.home_team, away: g.away_team,
@@ -96,13 +97,13 @@ const OTHER_SCHOOL = new Set(('state st tech central southern northern eastern w
   + 'marymount maryland commonwealth wesleyan poly oh fl pa utah illinois indiana miss mississippi asheville greensboro wilmington '
   + 'charlotte omaha kansas springfield upstate york green fort').split(' '));
 
-interface Side { game: MarketGame; home: boolean }
+export interface Side { game: MarketGame; home: boolean }
 
 /**
  * The teams a name can mean, one entry per team: the full name, its beginning ("Duke", "Ohio State") or its end
  * ("Blue Devils"). The same game can be stored twice (ESPN row and odds row), so a team can have several rows.
  */
-function findTeams(games: MarketGame[], sport: string, team: string): Side[][] {
+export function findTeams(games: MarketGame[], sport: string, team: string): Side[][] {
   const wordsOf = (name: string) => teamWords(name.replace(/[()]/g, ' '));
   const words = wordsOf(team);
   if (words.length === 0) return [];
