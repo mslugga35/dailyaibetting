@@ -70,28 +70,6 @@ test('the engine applies that filter before saving, and no schedule read is cach
   }
 });
 
-test('ESPN refuses the server (403): the schedule comes from our stored games, today and not started only', async () => {
-  // Pinned to 10 AM ET, when the job runs, so the result does not depend on the time of the test run.
-  const real = Date.now, at = new Date(`${today}T15:00:00Z`).getTime();
-  const row = (sport, away_team, home_team, h, status = 'scheduled') => ({ sport, away_team, home_team, status, commence_time: new Date(at + h * 3600_000).toISOString() });
-  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('<HTML>Access Denied</HTML>', { status: 403 }));
-  harness().db.seed('hb_games', [
-    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),
-    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),        // stored twice
-    row('icehockey_nhl', 'Vegas Golden Knights', 'Minnesota Wild', -2), // already started
-    row('icehockey_nhl', 'Boston Bruins', 'Utah Mammoth', 27),          // tomorrow
-    row('icehockey_nhl', 'Calgary Flames', 'San Jose Sharks', 9, 'postponed'),
-    row('basketball_ncaab', 'Virginia Cavaliers', 'Clemson Tigers', 2),
-  ]);
-  Date.now = () => at;
-  try {
-    const c = await quietly(() => collect.collectAllData(new Date(at)));
-    assert.deepEqual((c.espnSchedule.nhl ?? []).map((g) => g.name), ['Dallas Stars @ Ottawa Senators']);
-    assert.deepEqual((c.espnSchedule.ncaab ?? []).map((g) => g.name), ['Virginia Cavaliers @ Clemson Tigers']);
-    assert.equal(c.espnSchedule.nba, undefined); // nothing stored: left out, never guessed
-  } finally { Date.now = real; }
-});
-
 test('ESPN answers: stored games are not mixed in', async () => {
   harness().db.seed('hb_games', [{ sport: 'americanfootball_nfl', away_team: 'Buffalo Bills', home_team: 'Denver Broncos', status: 'scheduled', commence_time: new Date(Date.now() + 60_000).toISOString() }]);
   const c = await quietly(() => collect.collectAllData(now));
@@ -186,4 +164,28 @@ test('listed parlays: a correct or unclear one is never touched; the prompt\'s b
   assert.match(validateParlayMath(`## 2-LEG PARLAY\n${legs}- Combined decimal: 9.00\n- Combined American: +800\n`).corrected, /decimal: 3\.64\n- Combined American: \+264/);
   const two = `## PARLAYS\n${legs}- Combined decimal: 3.65\n\n${legs}- Combined decimal: 3.65\n`; assert.equal(validateParlayMath(two).corrected, two);
   assert.equal(validateParlayMath(`**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 9.10\n- $5 stake → $45 payout\n`).corrected, `**BEST 2-LEG PARLAY** ($5 stake)\n${legs}- Combined decimal: 3.64\n- $5 stake → $18 payout\n`);
+});
+
+// Keep this one last: it sets the clock to 10 AM ET, and the games it caches would look fresh to any later test that runs
+// before 10 AM.
+test('ESPN refuses the server (403): the schedule comes from our stored games, today and not started only', async () => {
+  // Pinned to 10 AM ET, when the job runs, so the result does not depend on the time of the test run.
+  const real = Date.now, at = new Date(`${today}T15:00:00Z`).getTime();
+  const row = (sport, away_team, home_team, h, status = 'scheduled') => ({ sport, away_team, home_team, status, commence_time: new Date(at + h * 3600_000).toISOString() });
+  harness().fetchRoutes.set('https://site.api.espn.com/', async () => new Response('<HTML>Access Denied</HTML>', { status: 403 }));
+  harness().db.seed('hb_games', [
+    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),
+    row('icehockey_nhl', 'Dallas Stars', 'Ottawa Senators', 9),        // stored twice
+    row('icehockey_nhl', 'Vegas Golden Knights', 'Minnesota Wild', -2), // already started
+    row('icehockey_nhl', 'Boston Bruins', 'Utah Mammoth', 27),          // tomorrow
+    row('icehockey_nhl', 'Calgary Flames', 'San Jose Sharks', 9, 'postponed'),
+    row('basketball_ncaab', 'Virginia Cavaliers', 'Clemson Tigers', 2),
+  ]);
+  Date.now = () => at;
+  try {
+    const c = await quietly(() => collect.collectAllData(new Date(at)));
+    assert.deepEqual((c.espnSchedule.nhl ?? []).map((g) => g.name), ['Dallas Stars @ Ottawa Senators']);
+    assert.deepEqual((c.espnSchedule.ncaab ?? []).map((g) => g.name), ['Virginia Cavaliers @ Clemson Tigers']);
+    assert.equal(c.espnSchedule.nba, undefined); // nothing stored: left out, never guessed
+  } finally { Date.now = real; }
 });
