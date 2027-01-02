@@ -21,6 +21,7 @@ import { getTodayET } from '@/lib/utils/date';
 import { callModel } from '@/lib/utils/ai-model';
 import { validateParlayMath } from './parlay-math';
 import { dropBothSidesParlays } from './parlay-sides';
+import { dropMadeUpHistory } from './made-up-history';
 import { settleParlays } from './parlay-totals';
 import { classifyReport } from './report-sanity';
 
@@ -179,8 +180,11 @@ export async function generateFreshReport(): Promise<GenerateResult> {
   if (issues.length) {
     console.warn(`[daily-ai-picks] ${issues.length} parlay figure(s) corrected inline`);
   }
+  // Claims about past results are made up, because the model gets none: they are taken out.
+  const { report: honest, dropped: claims } = dropMadeUpHistory(corrected);
+  if (claims) console.warn(`[daily-ai-picks] ${claims} line(s) with a made-up past result corrected`);
   // A parlay with both sides of one game cannot win: it is taken out.
-  const { report: possible, dropped } = dropBothSidesParlays(corrected, context.market ?? []);
+  const { report: possible, dropped } = dropBothSidesParlays(honest, context.market ?? []);
   if (dropped) console.warn(`[daily-ai-picks] ${dropped} parlay(s) with both sides of one game taken out`);
   // Then every parlay total and payout is calculated from the legs' own prices.
   const { report, settled, removed, unread } = settleParlays(possible);

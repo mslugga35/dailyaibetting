@@ -101,5 +101,5 @@ test('plain bullets, two parlays under one heading, no games known', () => {
 
 test('the report generator takes such a parlay out before the totals', () => {
   const src = readFileSync(new URL('../../src/lib/daily-ai-picks/generate.ts', import.meta.url), 'utf8');
-  assert.match(src, /dropBothSidesParlays\(corrected, context\.market \?\? \[\]\)[\s\S]*settleParlays\(possible\)/);
+  assert.match(src, /dropBothSidesParlays\(honest, context\.market \?\? \[\]\)[\s\S]*settleParlays\(possible\)/);
 });

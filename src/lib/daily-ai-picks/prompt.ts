@@ -27,6 +27,7 @@ export function buildSystemPrompt(): string {
 
 RULES:
 - Use ONLY the data provided below. Never invent picks, odds, or statistics.
+- The data holds no past results: never state how often something won, covered or went over before ("7 of the last 10", "hits at 56%", "12-4 ATS").
 - Format with markdown: **bold headers**, bullet lists. NO tables.
 - Short, punchy answers. No fluff, no disclaimers, no "I think".
 - Skip any section that has no data (don't write "N/A" or "No data available").
@@ -199,7 +200,7 @@ Every parlay in this report: never two legs from the same game unless both can w
 **10-15 LEG HIGH-PROBABILITY PARLAY** ($2 stake, -150 to -110 per leg)
 **BEST $20 PICK** (expected return calculated)
 **LADDER PICK** ($10 start, high confidence)
-**TRENDS & ANGLES** (3-5 stat-based bullets)
+**TODAY'S ANGLES** (3-5 bullets, each from a pick, line, record or PrizePicks number above, for example how far a pick is from the market line or how many cappers agree)
 `);
 
   return parts.join('\n');
